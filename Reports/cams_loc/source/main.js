@@ -21,22 +21,37 @@ const LAYER_ROOF = 1, LAYER_GIZMO = 3, LAYER_AVATAR = 4;
 
 // ------------------------------------------------------------------ renderer / scene
 const canvas = $('#gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-renderer.setSize(window.innerWidth, window.innerHeight, false);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 0.8;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.shadowMap.autoUpdate = false;
-renderer.autoClear = false;
-
-canvas.addEventListener('webglcontextlost', e => {
-  e.preventDefault(); toast('The browser reset the 3D graphics, reloading the view…');
-  setTimeout(() => location.reload(), 2500);
-});
-canvas.addEventListener('webglcontextrestored', () => location.reload());
+// 3D needs WebGL 2. Without it (no graphics card, or the browser blocked it) the page runs as a 2D plan.
+let renderer = null;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' });
+  if (!renderer.capabilities.isWebGL2) { renderer.dispose(); renderer = null; }
+} catch (e) { renderer = null; }
+const PLAN_ONLY = !renderer;
+// software rendering (no GPU): keep the pixel count and effects low
+const SOFT = !!renderer && !/[?&]hq/.test(location.search) && (() => {   // ?hq forces full quality (used to prepare pictures)
+  const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  return /SwiftShader|llvmpipe|softpipe|Basic Render|Software/i.test(String(name));
+})();
+const BASE_PR = SOFT ? 0.75 : Math.min(window.devicePixelRatio || 1, 1.25);
+const FEED_W = SOFT ? 320 : 480;      // camera screen resolution cap (px)
+if (renderer) {
+  renderer.setPixelRatio(BASE_PR);
+  renderer.setSize(window.innerWidth, window.innerHeight, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.8;
+  renderer.shadowMap.enabled = !SOFT;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.autoClear = false;
+  // never reload in a loop: repeated resets make the browser block 3D for the page
+  canvas.addEventListener('webglcontextlost', e => {
+    e.preventDefault();
+    $('#hint').textContent = 'The browser stopped the 3D graphics. Reload the page to continue.'; $('#hint').hidden = false;
+  });
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd8dde0, 80, 600);
@@ -76,7 +91,7 @@ scene.add(hemi);
 const sunLight = new THREE.DirectionalLight(0xfff0d8, 2.6);
 sunLight.position.copy(sun).multiplyScalar(120);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(4096, 4096);
+sunLight.shadow.mapSize.set(2048, 2048);
 Object.assign(sunLight.shadow.camera, { left: -70, right: 70, top: 45, bottom: -45, near: 1, far: 320 });
 sunLight.shadow.bias = -0.0004; sunLight.shadow.radius = 2.5;
 sunLight.shadow.normalBias = 0.035;
@@ -84,7 +99,7 @@ sunLight.shadow.camera.layers.enable(LAYER_ROOF);
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-{
+if (renderer && !SOFT) {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
   const s2 = new Sky(); s2.scale.setScalar(1000);
@@ -447,7 +462,8 @@ class CCTV {
     this.label.textContent = this.name;
     this.dirty = 2;
     if (this.card) refreshCard(this);
-    rackDirty = true;
+    rackDirty = true; invalidate();
+    if (PLAN_ONLY && this.card && state.selected === this) showStill(this);
   }
   syncVisibility() {
     const sel = state.selected === this;
@@ -456,6 +472,7 @@ class CCTV {
     this.frustum.material.color.set(sel ? 0xecbf84 : 0xffddb4);
     this.label.classList.toggle('sel', sel);
     this.card?.classList.toggle('sel', sel);
+    invalidate();
   }
   dispose() {
     gizmoRoot.remove(this.group); scene.remove(this.frustum); this.frustum.geometry.dispose();
@@ -599,7 +616,7 @@ function buildRackModels(eq) {
   } else edgeGroup.clear();
 }
 function updateRack() {
-  rackDirty = false;
+  rackDirty = false; invalidate();
   const eq = equipment();
   const key = [eq.ports, eq.edgePorts, eq.nvr, eq.ups, eq.edgeUps].join('|');
   if (key !== rackModelKey) { rackModelKey = key; buildRackModels(eq); }
@@ -653,7 +670,7 @@ function makeCard(cam) {
       <div class="vignette"></div>
     </div>
     <div class="bar">
-      <input class="name" spellcheck="false" maxlength="40" aria-label="Camera name"/>
+      <span class="rid"></span><input class="name" spellcheck="false" maxlength="40" aria-label="Camera name"/>
       <button class="ib" data-act="through" title="Look through this camera">${ICON.eye}</button>
       <button class="ib" data-act="aim" title="Point at: click what it should look at">${ICON.target}</button>
       <button class="ib" data-act="move" title="Move: click a new spot for it">${ICON.move}</button>
@@ -714,7 +731,7 @@ function makeCard(cam) {
 function wrap180(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
 function refreshCard(cam) {
   const el = cam.card; if (!el) return;
-  $('.cid', el).textContent = `CAM-${String(cam.id).padStart(2, '0')}`;
+  $('.cid', el).textContent = `CAM-${String(cam.id).padStart(2, '0')}`; $('.rid', el).textContent = String(cam.id).padStart(2, '0');
   const ni = $('.name', el); if (document.activeElement !== ni) ni.value = cam.name;
   $('[data-k=type]', el).value = cam.type; $('[data-k=mount]', el).value = cam.mount;
   const set = (k, v, txt) => { const r = $(`[data-k=${k}]`, el); if (document.activeElement !== r) r.value = v; r.nextElementSibling.textContent = txt; };
@@ -728,8 +745,13 @@ const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b /
 function selectCam(cam, scroll) {
   if (cam && cam.card?.hidden) { camFilter = 'all'; applyFilter(); }   // selecting from a 3D tag shows its card
   state.selected = cam;
+  // only the selected camera shows its view: the prepared picture first, a live 3D view only once it changes
+  if (cam && !cam.shown) { cam.shown = true; if (showStill(cam) && !PLAN_ONLY && !cam.live) cam.dirty = 0; }
   state.cams.forEach(c => c.syncVisibility());
-  if (cam && scroll) cam.card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (cam && scroll && cam.card) {
+    const far = Math.abs(cam.card.getBoundingClientRect().top - feedList.getBoundingClientRect().top) > 1500;   // long jumps go straight there
+    cam.card.scrollIntoView({ behavior: far ? 'auto' : 'smooth', block: 'nearest' });
+  }
   updateCount();
 }
 function addCam(o, select = true) {
@@ -740,7 +762,7 @@ function addCam(o, select = true) {
 }
 function deleteCam(cam) {
   if (state.mode === 'through' && throughCam === cam) toggleThrough(null);
-  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true;
+  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true; invalidate();
   if (state.selected === cam) state.selected = null;
   updateCount(); save(); toast(`Deleted ${cam.name}`);
 }
@@ -803,19 +825,20 @@ function startPlacing(p) {
     : p.kind === 'move' ? `Click the new mounting point for “${p.cam.name}” · Esc to cancel`
       : `Click the point “${p.cam.name}” should look at · Esc to cancel`;
   $('#hint').textContent = msg; $('#hint').hidden = false;
-  if (p.kind !== 'aim' && p.kind !== 'rack') { ghost = buildCamModel('bullet', true); scene.add(ghost); ghost.visible = false; }
+  if (!PLAN_ONLY && p.kind !== 'aim' && p.kind !== 'rack') { ghost = buildCamModel('bullet', true); scene.add(ghost); ghost.visible = false; }
   $('#btnAdd').classList.toggle('active', p.kind === 'new');
 }
 function stopPlacing() {
   state.placing = null; document.body.classList.remove('placing'); $('#hint').hidden = true;
   if (ghost) { scene.remove(ghost); ghost = null; }
+  invalidate();
   $('#btnAdd').classList.remove('active');
 }
 function onPlaceMove(e) {
   if (!state.placing || !ghost) return;
   const hit = pick(e.clientX, e.clientY); if (!hit) { ghost.visible = false; return; }
   const m = mountFromHit(hit);
-  ghost.visible = true; ghost.position.copy(m.pos);
+  ghost.visible = true; ghost.position.copy(m.pos); invalidate();
   ghost.quaternion.setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), dirFrom(m.yaw * DEG, m.tilt * DEG), new THREE.Vector3(0, 1, 0)));
 }
 function onPlaceClick(e) {
@@ -855,7 +878,7 @@ function onPlaceClick(e) {
 let throughCam = null;
 function setMode(m) {
   if (state.mode === 'through') { throughCam = null; $('#throughBar').hidden = true; }
-  const prev = state.mode; state.mode = m;
+  const prev = state.mode; state.mode = m; invalidate();
   $$('.seg button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
   document.body.dataset.mode = m;
   if (m === 'overview' && prev !== 'overview') {
@@ -869,12 +892,13 @@ function setMode(m) {
   if (prev !== m) toast({ walk: 'Arrow keys to walk · drag to look around', overview: 'Drag to rotate · scroll to zoom · right-drag to move' }[m] || '');
 }
 function toggleThrough(cam) {
+  if (PLAN_ONLY) return;
   if (!cam || (state.mode === 'through' && throughCam === cam)) {
     throughCam = null; state.mode = 'walk'; document.body.dataset.mode = 'walk'; $('#throughBar').hidden = true;
     $$('.seg button').forEach(b => b.classList.toggle('active', b.dataset.mode === 'walk'));
     return;
   }
-  throughCam = cam; state.mode = 'through'; document.body.dataset.mode = 'through';
+  throughCam = cam; state.mode = 'through'; document.body.dataset.mode = 'through'; invalidate();
   $$('.seg button').forEach(b => b.classList.remove('active'));
   selectCam(cam, true);
   $('#throughName').textContent = `CAM-${String(cam.id).padStart(2, '0')} · ${cam.name}`;
@@ -1035,9 +1059,12 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
     const [x, y] = w2m(c.pos.x, c.pos.z, W, H);
     const a = -c.yaw * DEG, half = c.hfov * DEG / 2, len = Math.min(c.range, 30) / (MM.maxX - MM.minX) * W * (opts.coneScale || 1);
     const sel = state.selected === c;
-    ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, len, a - half, a + half); ctx.closePath();
-    ctx.fillStyle = sel ? 'rgba(236,191,132,0.35)' : 'rgba(236,191,132,0.18)'; ctx.fill();
-    ctx.strokeStyle = sel ? 'rgba(236,191,132,0.95)' : 'rgba(236,191,132,0.5)'; ctx.lineWidth = opts.lw || 1; ctx.stroke();
+    // cones: the selected camera, or all of them when Coverage is on (always in the report)
+    if (sel || state.showCoverage || opts.allCones) {
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, len, a - half, a + half); ctx.closePath();
+      ctx.fillStyle = sel ? 'rgba(236,191,132,0.35)' : 'rgba(236,191,132,0.18)'; ctx.fill();
+      ctx.strokeStyle = sel ? 'rgba(236,191,132,0.95)' : 'rgba(236,191,132,0.5)'; ctx.lineWidth = opts.lw || 1; ctx.stroke();
+    }
     ctx.beginPath(); ctx.arc(x, y, opts.dot || 3.5, 0, Math.PI * 2); ctx.fillStyle = sel ? '#ecbf84' : '#c59b63'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = opts.lw || 1; ctx.stroke();
     if (opts.labels) { ctx.font = `600 ${opts.font || 11}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#161311'; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 3; const t = `CAM-${String(c.id).padStart(2, '0')}`; ctx.strokeText(t, x + 7, y - 7); ctx.fillText(t, x + 7, y - 7); }
   }
@@ -1111,31 +1138,63 @@ function feedVisible(c) {
   if (!c.card || c.card.hidden) return false; const r = c.screen.getBoundingClientRect(), p = feedList.getBoundingClientRect();
   return r.bottom > p.top && r.top < p.bottom && r.width > 0;
 }
-function renderFeeds(budget) {
-  const vis = state.cams.filter(feedVisible); if (!vis.length) return;
-  // selected first (every other frame), then cameras that changed, then the rest in turn
-  const order = [], sel = state.selected;
-  if (sel && vis.includes(sel) && (sel.dirty > 0 || (frameNo & 1))) order.push(sel);
-  for (const c of vis) if (order.length < budget && c.dirty > 0 && !order.includes(c)) order.push(c);
-  for (let i = 0; i < vis.length && order.length < budget; i++) { const c = vis[(rr + i) % vis.length]; if (!order.includes(c)) order.push(c); }
-  rr = (rr + 1) % vis.length;
+// grade one camera's view into a scratch corner of the 3D view and copy it into `out` (a canvas)
+function drawFeed(c, out, w) {
   const H = window.innerHeight, v = viewRect(), pr = renderer.getPixelRatio(), bufH = renderer.domElement.height;
-  quadMat.uniforms.t.value = performance.now() * 0.001 % 100;
-  for (const c of order) {
-    const r = c.screen.getBoundingClientRect();
-    const w = Math.max(2, Math.min(Math.round(r.width * pr), 640, Math.floor(v.width * pr))), h = Math.round(w / FEED_ASPECT);
-    if (feedRT.width !== w || feedRT.height !== h) feedRT.setSize(w, h);
-    renderer.setRenderTarget(feedRT); renderer.setScissorTest(false);
-    renderer.toneMapping = THREE.NoToneMapping; renderer.clear(); renderer.render(scene, c.cam); renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.setRenderTarget(null);
-    if (c.screen.width !== w || c.screen.height !== h) { c.screen.width = w; c.screen.height = h; }
-    const cw = w / pr, ch = h / pr;
-    renderer.setViewport(v.left, H - v.bottom, cw, ch); renderer.setScissor(v.left, H - v.bottom, cw, ch); renderer.setScissorTest(true);
-    quadMat.uniforms.map.value = feedRT.texture; renderer.render(quadScene, quadCam);
-    c.sctx.drawImage(renderer.domElement, Math.round(v.left * pr), bufH - Math.round((H - v.bottom) * pr) - h, w, h, 0, 0, w, h);
-    if (c.dirty > 0) c.dirty--;
-  }
+  w = Math.max(2, Math.min(w, Math.floor(v.width * pr))); const h = Math.round(w / FEED_ASPECT);
+  if (feedRT.width !== w || feedRT.height !== h) feedRT.setSize(w, h);
+  renderer.setRenderTarget(feedRT); renderer.setScissorTest(false);
+  renderer.toneMapping = THREE.NoToneMapping; renderer.clear(); renderer.render(scene, c.cam); renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.setRenderTarget(null);
+  if (out.width !== w || out.height !== h) { out.width = w; out.height = h; }
+  const cw = w / pr, ch = h / pr;
+  renderer.setViewport(v.left, H - v.bottom, cw, ch); renderer.setScissor(v.left, H - v.bottom, cw, ch); renderer.setScissorTest(true);
+  quadMat.uniforms.map.value = feedRT.texture; renderer.render(quadScene, quadCam);
+  out.getContext('2d').drawImage(renderer.domElement, Math.round(v.left * pr), bufH - Math.round((H - v.bottom) * pr) - h, w, h, 0, 0, w, h);
   renderer.setScissorTest(false);
+}
+function renderFeeds(budget) {
+  const vis = state.cams.filter(feedVisible); if (!vis.length) return false;
+  // only cameras that changed (moved, edited, or you walked into / out of their view); selected first
+  const order = [], sel = state.selected;
+  if (sel && sel.dirty > 0 && vis.includes(sel)) order.push(sel);
+  for (const c of vis) if (order.length < budget && c.dirty > 0 && c !== sel) order.push(c);
+  if (!order.length) return false;
+  for (const c of order) { drawFeed(c, c.screen, Math.min(FEED_W, Math.round(c.screen.getBoundingClientRect().width * renderer.getPixelRatio()))); c.dirty = 0; c.live = true; }
+  return true;
+}
+
+// ------------------------------------------------------------------ prepared pictures (assets/views_data.js)
+// Every planned camera ships with a picture of its view, so screens need no 3D work until a camera changes,
+// and the 2D plan mode can still show what each camera sees.
+let VIEWS = null, planImg = null;
+const poseKey = c => [c.pos.x.toFixed(2), c.pos.y.toFixed(2), c.pos.z.toFixed(2), (+c.yaw).toFixed(1), (+c.tilt).toFixed(1), (+c.hfov).toFixed(0)].join('|');
+const viewFor = c => { const v = VIEWS?.views?.[c.id]; return v && v.key === poseKey(c) ? v : null; };
+const imgCache = new Map();
+function loadImage(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
+function loadScript(src) { return new Promise(res => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
+// show the prepared picture (true) or, in plan mode, a note that the view changed (false)
+function showStill(c) {
+  const v = viewFor(c); if (!c.screen) return false;
+  if (!v) {
+    if (PLAN_ONLY) { const g = c.screen.getContext('2d'); c.screen.width = 480; c.screen.height = 270; g.fillStyle = '#0d0b0a'; g.fillRect(0, 0, 480, 270); g.fillStyle = '#a39686'; g.font = '16px Segoe UI, sans-serif'; g.textAlign = 'center'; g.fillText('View changed · the picture updates in the 3D view', 240, 140); }
+    return false;
+  }
+  const draw = img => { if (viewFor(c) !== v || (c.live && !PLAN_ONLY)) return; c.screen.width = img.width; c.screen.height = img.height; c.screen.getContext('2d').drawImage(img, 0, 0); };
+  const hit = imgCache.get(c.id); if (hit && hit.src === v.url) draw(hit); else loadImage(v.url).then(img => { imgCache.set(c.id, img); draw(img); }).catch(() => {});
+  return true;
+}
+function planCanvas(w) {
+  if (!planImg && renderer) return renderPlanImage(w);
+  const c = document.createElement('canvas'); c.width = w; c.height = Math.round(w * planImg.height / planImg.width); c.getContext('2d').drawImage(planImg, 0, 0, c.width, c.height); return c;
+}
+// used once by tools to (re)generate assets/views_data.js from the current layout
+function exportViews() {
+  avatar.visible = false;
+  const views = {};
+  for (const c of state.cams) { const cv = document.createElement('canvas'); drawFeed(c, cv, 480); views[c.id] = { key: poseKey(c), url: cv.toDataURL('image/jpeg', 0.78) }; }
+  avatar.visible = true; invalidate();
+  return { plan: renderPlanImage(1600).toDataURL('image/jpeg', 0.85), views };
 }
 
 // ------------------------------------------------------------------ labels
@@ -1143,7 +1202,7 @@ function renderFeeds(budget) {
 const occRay = new THREE.Ray(); let occNext = 0;
 function updateOcclusion() {
   const n = state.cams.length; if (!n || !collider) return;
-  for (let k = 0; k < Math.min(8, n); k++) {
+  for (let k = 0; k < n; k++) {
     const c = state.cams[occNext++ % n];
     const d = c.pos.clone().sub(mainCam.position), L = d.length();
     occRay.origin.copy(mainCam.position); occRay.direction.copy(d.divideScalar(L || 1));
@@ -1167,20 +1226,40 @@ function updateLabels() {
   }
 }
 
+// ------------------------------------------------------------------ draw on demand
+// Nothing is drawn while nothing changes: invalidate() marks the 3D view (or the 2D plan) for one redraw.
+let viewVersion = 1, drawnVersion = 0;
+const lastPose = { p: new THREE.Vector3(1e9, 0, 0), q: new THREE.Quaternion() };
+function invalidate() { viewVersion++; if (PLAN_ONLY) schedulePlan(); }
+// the avatar shows on camera screens: when you move, redraw the screens that can see you (and those that just stopped)
+const avatarAt = new THREE.Vector3(1e9, 0, 0);
+function camSees(c, p) {
+  const d = p.clone().sub(c.cam.position), L = d.length(); if (L > c.range + 2) return false;
+  const f = new THREE.Vector3(); c.cam.getWorldDirection(f);
+  return d.dot(f) / (L || 1) > Math.cos(Math.min(85, Math.max(c.hfov, c.cam.fov) / 2 + 12) * DEG);
+}
+function avatarFeeds() {
+  if (avatarAt.distanceToSquared(avatar.position) < 0.0025) return;
+  avatarAt.copy(avatar.position);
+  const head = avatar.position.clone().setY(1.0);
+  for (const c of state.cams) { const s = camSees(c, head); if (s || c.sawAvatar) c.dirty = Math.max(c.dirty, 1); c.sawAvatar = s; }
+  if (state.mode === 'overview' || state.mode === 'through') invalidate();
+}
+
 // ------------------------------------------------------------------ main render loop
 let last = performance.now(), fpsAcc = 0, fpsN = 0, quality = 1, frameNo = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  updateNavigation(dt); updateAvatar(dt);
+  updateNavigation(dt); updateAvatar(dt); avatarFeeds();
   if (rackDirty) updateRack();
   const W = window.innerWidth, H = window.innerHeight, v = viewRect();
-  // full clear (panel colour)
-  renderer.setRenderTarget(null); renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
-  renderer.setClearColor(PANEL_BG, 1); renderer.clear();
-  // feeds into their render targets
-  frameNo++; renderFeeds(3);
-  // main view
+  const moved = mainCam.position.distanceToSquared(lastPose.p) > 1e-8 || Math.abs(mainCam.quaternion.dot(lastPose.q)) < 0.9999999;
+  const viewDue = moved || drawnVersion !== viewVersion;
+  // camera screens first: their scratch drawing is covered by the main view
+  frameNo++;
+  const fed = renderFeeds(SOFT ? 1 : 2);
+  if (!viewDue && !fed) return;
   mainCam.aspect = v.width / v.height;
   if (state.mode === 'through' && throughCam) { mainCam.fov = vfovFromH(throughCam.hfov, mainCam.aspect); mainCam.layers.disable(LAYER_GIZMO); }
   else { mainCam.fov = state.walkFov; mainCam.layers.enable(LAYER_GIZMO); }
@@ -1189,14 +1268,10 @@ function frame(now) {
   renderer.setClearColor(0x161311, 1); renderer.clear();
   renderer.render(scene, mainCam);
   renderer.setScissorTest(false);
-  updateLabels(); drawMinimap(); updateHud();
-  // clock on feeds (once per second is enough)
-  // adaptive resolution
-  fpsAcc += dt; fpsN++;
-  if (fpsAcc > 2) { const fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0;
-    if (fps < 38 && quality > 0.6) { quality -= 0.15; applyQuality(); } else if (fps > 57 && quality < 1) { quality = Math.min(1, quality + 0.1); applyQuality(); } }
+  lastPose.p.copy(mainCam.position); lastPose.q.copy(mainCam.quaternion); drawnVersion = viewVersion;
+  updateLabels(); drawMinimap();
 }
-function applyQuality() { renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5) * quality); renderer.setSize(window.innerWidth, window.innerHeight, false); }
+
 const pad2 = n => String(n).padStart(2, '0');
 function stamp() { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}  ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 function updateHud() {
@@ -1209,6 +1284,7 @@ function updateHud() {
 function applyRoofs() {
   if (state.showRoofs) mainCam.layers.enable(LAYER_ROOF); else mainCam.layers.disable(LAYER_ROOF);
   $('#btnRoofs').classList.toggle('active', state.showRoofs);
+  invalidate();
 }
 function download(name, data, type) {
   const a = document.createElement('a'); a.href = typeof data === 'string' && data.startsWith('data:') ? data : URL.createObjectURL(new Blob([data], { type }));
@@ -1236,6 +1312,8 @@ function importJSON(file) {
   fr.readAsText(file);
 }
 function snapshot(cam, w = 640) {
+  const v = viewFor(cam); if (v) return v.url;
+  if (PLAN_ONLY) return null;
   const h = Math.round(w / FEED_ASPECT); const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
   renderer.setRenderTarget(rt); renderer.setScissorTest(false); renderer.clear(); renderer.render(scene, cam.cam);
   const buf = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf); renderer.setRenderTarget(null); rt.dispose();
@@ -1248,9 +1326,9 @@ function snapshot(cam, w = 640) {
 }
 function openReport() {
   if (!state.cams.length) return toast('Add at least one camera first');
-  const plan = renderPlanImage(1600); const ctx = plan.getContext('2d');
+  const plan = planCanvas(1600); const ctx = plan.getContext('2d');
   updateRack();
-  drawCamsOnPlan(ctx, plan.width, plan.height, { labels: true, dot: 7, lw: 2, font: 18, cables: true });
+  drawCamsOnPlan(ctx, plan.width, plan.height, { labels: true, dot: 7, lw: 2, font: 18, cables: true, allCones: true });
   drawRackOnPlan(ctx, plan.width, plan.height, 2.4);
   const planURL = plan.toDataURL('image/jpeg', 0.9);
   const rows = scheduleRows(); const head = Object.keys(rows[0]);
@@ -1273,7 +1351,7 @@ function openReport() {
   <table><tbody>${edgeGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${edgeGroup.userData.totalU}U wall cabinet, 600 × 600 mm</b></td></tr></tbody></table>` : ''}
   <p>Cable: about <b>${Math.round(rack.total).toLocaleString()} m</b> of Cat6 in total, longest run ${Math.round(rack.longest)} m${rack.over ? `, <b>${rack.over} runs over ${MAX_RUN} m</b>` : ` (all within ${MAX_RUN} m)`}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated load: main rack ${rack.eq.watts} W${rack.edge ? `, edge cabinet ${rack.eq.edgeWatts} W` : ''}.</p>
   <h2>Camera schedule</h2><table><thead><tr>${head.map(h => `<th>${esc(h.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map(h => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table>
-  <h2>Camera views</h2><div class="grid">${shots.map(s => `<figure><img src="${s.url}"><figcaption><b>CAM-${pad2(s.c.id)}</b> ${esc(s.c.name)} — ${s.c.type}, ${s.c.mount} mount, ${s.c.pos.y.toFixed(1)} m high, bearing ${s.c.bearing().toFixed(0)}°, tilt ${s.c.tilt.toFixed(0)}°, ${s.c.hfov.toFixed(0)}° (${lensMM(s.c.hfov).toFixed(1)} mm)</figcaption></figure>`).join('')}</div>
+  <h2>Camera views</h2><div class="grid">${shots.map(s => `<figure>${s.url ? `<img src="${s.url}">` : '<div style="aspect-ratio:16/9;border:1px dashed #d2c4b5;border-radius:6px;display:grid;place-items:center;color:#766a5e">No picture (view changed)</div>'}<figcaption><b>CAM-${pad2(s.c.id)}</b> ${esc(s.c.name)} — ${s.c.type}, ${s.c.mount} mount, ${s.c.pos.y.toFixed(1)} m high, bearing ${s.c.bearing().toFixed(0)}°, tilt ${s.c.tilt.toFixed(0)}°, ${s.c.hfov.toFixed(0)}° (${lensMM(s.c.hfov).toFixed(1)} mm)</figcaption></figure>`).join('')}</div>
   </body></html>`;
   const w = window.open('', '_blank');
   if (w) { w.document.open(); w.document.write(html); w.document.close(); }
@@ -1295,24 +1373,32 @@ const ICON = {
 };
 
 // ------------------------------------------------------------------ boot
-function onResize() { renderer.setSize(window.innerWidth, window.innerHeight, false); }
+function onResize() { if (renderer) renderer.setSize(window.innerWidth, window.innerHeight, false); state.cams.forEach(c => c.dirty = Math.max(c.dirty, 1)); invalidate(); }
 async function boot() {
   try {
-    if (!renderer.capabilities.isWebGL2) throw new Error('WebGL2 is required');
-    await loadModel();
-    mmBase = renderPlanImage(600);
+    setLoad(4, 'Loading pictures…');
+    await loadScript('assets/views_data.js'); VIEWS = window.HCS_VIEWS || null;
+    if (VIEWS?.plan) planImg = await loadImage(VIEWS.plan).catch(() => null);
+    if (PLAN_ONLY) {
+      document.body.classList.add('plan-mode'); setLoad(70, 'Preparing the plan…');
+    } else {
+      setLoad(6, 'Loading model…');
+      if (!(await loadScript('assets/stable_data.js'))) throw new Error('the model file could not be loaded');
+      await loadModel();
+      mmBase = planImg || renderPlanImage(600);
+    }
     setLoad(92, 'Placing cameras…');
     const saved = loadSaved();
     (saved ? saved.cams : DEFAULT_CAMS).forEach(o => addCam(o, false));
     if (saved?.nextId) state.nextId = Math.max(state.nextId, saved.nextId);
     applyRackJSON(saved?.rack); updateRack();
     if (state.cams[0]) selectCam(state.cams[0], false);
-    bindViewInput(); bindPad(); bindMinimap();
+    if (PLAN_ONLY) bindPlanView(); else { bindViewInput(); bindPad(); bindMinimap(); }
     $$('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
     $('#btnAdd').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'new' }));
-    $('#btnCov').addEventListener('click', () => { state.showCoverage = !state.showCoverage; $('#btnCov').classList.toggle('active', state.showCoverage); state.cams.forEach(c => c.syncVisibility()); });
+    $('#btnCov').addEventListener('click', () => { state.showCoverage = !state.showCoverage; $('#btnCov').classList.toggle('active', state.showCoverage); state.cams.forEach(c => c.syncVisibility()); invalidate(); });
     $('#btnRoofs').addEventListener('click', () => { state.showRoofs = !state.showRoofs; applyRoofs(); });
-    $('#btnCables').addEventListener('click', () => { state.showCables = !state.showCables; cableLines.visible = state.showCables; $('#btnCables').classList.toggle('active', state.showCables); });
+    $('#btnCables').addEventListener('click', () => { state.showCables = !state.showCables; cableLines.visible = state.showCables; $('#btnCables').classList.toggle('active', state.showCables); invalidate(); });
     $('#rackBest').addEventListener('click', () => { applyBestSpot(); updateRack(); save(); toast(`Best spot: ${rack.room}${rack.edge ? ' + edge switch in ' + rack.edge.room : ''} · cable ≈ ${Math.round(rack.total).toLocaleString()} m`); });
     $('#rackMove').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'rack' }));
     $('#rackGo').addEventListener('click', goToRack);
@@ -1335,16 +1421,85 @@ async function boot() {
       state.cams.slice().forEach(c => c.dispose()); state.cams = []; state.nextId = 1; state.selected = null; DEFAULT_CAMS.forEach(o => addCam(o, false)); applyRackJSON(null); updateCount(); save(); toast('Reset to default cameras');
     });
     window.addEventListener('resize', onResize);
-    applyRoofs(); setMode('walk'); updateCount();
+    updateCount();
     setLoad(100, 'Ready');
-    walkPose(mainCam.position, mainCam.quaternion);
     setTimeout(() => $('#loader').classList.add('done'), 250);
-    requestAnimationFrame(t => { last = t; frame(t); });
-    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV };
+    if (PLAN_ONLY) {
+      $('#planNote').hidden = false; schedulePlan();
+    } else {
+      applyRoofs(); setMode('walk');
+      walkPose(mainCam.position, mainCam.quaternion);
+      requestAnimationFrame(t => { last = t; frame(t); });
+    }
+    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, soft: SOFT, planOnly: PLAN_ONLY,
+      planPoint: id => { const c = state.cams.find(k => k.id === id), r = $('#plan2d').getBoundingClientRect(), [x, y] = w2m(c.pos.x, c.pos.z, planImg.width, planImg.height); return [r.left + planView.x + x * planView.s, r.top + planView.y + y * planView.s]; } };
   } catch (err) {
     console.error(err);
-    $('#loadMsg').textContent = 'Could not start the 3D view: ' + err.message;
+    $('#loadMsg').textContent = 'Could not start: ' + err.message;
     $('#loader').classList.add('error');
   }
 }
 boot();
+
+// ------------------------------------------------------------------ 2D plan mode (no 3D graphics)
+const planView = { s: 1, x: 0, y: 0, fitted: false };
+let planQueued = false;
+function schedulePlan() { if (!PLAN_ONLY || planQueued) return; planQueued = true; requestAnimationFrame(() => { planQueued = false; drawPlan2D(); }); }
+function planFit() {
+  const r = $('#plan2d').getBoundingClientRect(); if (!planImg || !r.width) return;
+  planView.s = Math.min(r.width / planImg.width, r.height / planImg.height) * 0.96;
+  planView.x = (r.width - planImg.width * planView.s) / 2; planView.y = (r.height - planImg.height * planView.s) / 2; planView.fitted = true;
+}
+function drawPlan2D() {
+  const cv = $('#plan2d'), r = cv.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  if (cv.width !== Math.round(r.width * dpr) || cv.height !== Math.round(r.height * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#161311'; g.fillRect(0, 0, cv.width, cv.height);
+  if (!planImg) { g.fillStyle = '#a39686'; g.font = `${14 * dpr}px Segoe UI, sans-serif`; g.fillText('Plan picture missing (assets/views_data.js)', 20 * dpr, 30 * dpr); return; }
+  if (!planView.fitted) planFit();
+  const k = 1 / planView.s, W = planImg.width, H = planImg.height;
+  g.setTransform(dpr * planView.s, 0, 0, dpr * planView.s, dpr * planView.x, dpr * planView.y);
+  g.drawImage(planImg, 0, 0);
+  drawCamsOnPlan(g, W, H, { dot: 4 * k, lw: 1.2 * k, cables: state.showCables });
+  drawRackOnPlan(g, W, H, 1.4 * k);
+  const c = state.selected;
+  if (c) { const [x, y] = w2m(c.pos.x, c.pos.z, W, H); g.font = `600 ${13 * k}px Segoe UI, sans-serif`; g.lineWidth = 3 * k; g.strokeStyle = 'rgba(22,19,17,0.9)'; g.fillStyle = '#ecbf84'; g.strokeText(c.name, x + 8 * k, y - 8 * k); g.fillText(c.name, x + 8 * k, y - 8 * k); }
+}
+function planToWorld(clientX, clientY) {
+  const r = $('#plan2d').getBoundingClientRect();
+  const px = (clientX - r.left - planView.x) / planView.s, py = (clientY - r.top - planView.y) / planView.s;
+  return { x: MM.minX + px / planImg.width * (MM.maxX - MM.minX), z: MM.minZ + py / planImg.height * (MM.maxZ - MM.minZ) };
+}
+function bindPlanView() {
+  const cv = $('#plan2d'); let drag = null;
+  cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+    if (drag.moved > 4) { planView.x += dx; planView.y += dy; cv.classList.add('grab'); schedulePlan(); }
+  });
+  cv.addEventListener('pointerup', e => {
+    const click = drag && drag.moved <= 4; drag = null; cv.classList.remove('grab');
+    if (!click || !planImg) return;
+    const w = planToWorld(e.clientX, e.clientY), p = state.placing;
+    if (p) {
+      if (p.kind === 'new') { const cam = addCam({ pos: [w.x, state.mountHeight, w.z], mount: 'wall', type: 'bullet', yaw: 0, tilt: 25, hfov: 90, range: 18 }); toast(`${cam.name} added · use Point at to aim it`); if (!e.shiftKey) stopPlacing(); }
+      else if (p.kind === 'move') { p.cam.pos.x = w.x; p.cam.pos.z = w.z; p.cam.update(); save(); stopPlacing(); toast(`${p.cam.name} moved`); }
+      else if (p.kind === 'aim') { p.cam.yaw = Math.atan2(-(w.z - p.cam.pos.z), w.x - p.cam.pos.x) / DEG; p.cam.update(); save(); stopPlacing(); toast(`${p.cam.name} aimed`); }
+      else if (p.kind === 'rack') { const room = roomAt(w.x, w.z); if (room) { const a = againstWall(room, w.x, w.z); placeRack(a.x, a.z, a.yaw, a.room); } else placeRack(w.x, w.z, rack.yaw); updateRack(); save(); stopPlacing(); toast(`Rack moved · cable ≈ ${Math.round(rack.total).toLocaleString()} m`); }
+      return;
+    }
+    // select the nearest camera within 14 px
+    const r = cv.getBoundingClientRect(); let best = null, bd = 14;
+    for (const c of state.cams) {
+      const [x, y] = w2m(c.pos.x, c.pos.z, planImg.width, planImg.height);
+      const d = Math.hypot(r.left + planView.x + x * planView.s - e.clientX, r.top + planView.y + y * planView.s - e.clientY);
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (best) selectCam(best, true);
+  });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault(); const r = cv.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+    const f = Math.exp(-Math.sign(e.deltaY) * 0.15), s = clamp(planView.s * f, 0.2, 12);
+    planView.x = mx - (mx - planView.x) * s / planView.s; planView.y = my - (my - planView.y) * s / planView.s; planView.s = s; schedulePlan();
+  }, { passive: false });
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (state.placing) stopPlacing(); else if (!$('#help').hidden) $('#help').hidden = true; else closeMenu(); } });
+}

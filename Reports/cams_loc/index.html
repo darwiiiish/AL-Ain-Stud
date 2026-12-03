@@ -92,7 +92,7 @@ body[data-mode=overview] #pad, body[data-mode=through] #pad{display:none}
 .osd{position:absolute;font:600 11px/1.2 Consolas,"Cascadia Mono",ui-monospace,monospace;color:#f8fafc;text-shadow:0 1px 2px rgba(0,0,0,.9);pointer-events:none;letter-spacing:.2px}
 .osd.tl{left:8px;top:7px}.osd.tr{right:8px;top:7px;display:flex;align-items:center;gap:5px}.osd.bl{left:8px;bottom:7px}.osd.br{right:8px;bottom:7px;opacity:.9}
 .osd .cid{background:rgba(197,155,99,.85);padding:1px 5px;border-radius:3px;margin-right:4px}
-.rec{width:7px;height:7px;border-radius:50%;background:#d9786a;animation:blink 1.2s infinite}
+.rec{width:7px;height:7px;border-radius:50%;background:#d9786a}
 @keyframes blink{50%{opacity:.25}}
 .vignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 40px rgba(0,0,0,.3)}
 .bar{display:flex;align-items:center;gap:4px;padding:6px;background:var(--card);border-top:1px solid var(--line)}
@@ -135,6 +135,24 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px 
 #loader.error #loadMsg{color:#f3c3bb}
 @media (max-width:1180px){.title span{display:none}}
 /* minimal additions */
+/* compact rows: only the selected camera opens with its view and settings */
+.card .feed{display:none}
+.card.sel .feed{display:block}
+.card:not(.sel){cursor:pointer}
+.card:not(.sel):hover{border-color:var(--line2)}
+.card:not(.sel) .bar{border-top:0}
+.bar .rid{font:600 11px Consolas,"Cascadia Mono",ui-monospace,monospace;color:var(--mute);padding-left:6px;min-width:22px}
+#feeds{gap:6px}
+#plan2d{position:absolute;inset:0;width:100%;height:100%;display:none;cursor:default}
+#plan2d.grab{cursor:grabbing}
+body.plan-mode #plan2d{display:block}
+body.plan-mode #gl, body.plan-mode #pad, body.plan-mode #cross, body.plan-mode #minimapWrap, body.plan-mode #labels,
+body.plan-mode #top .seg[aria-label=View], body.plan-mode #btnRoofs, body.plan-mode #rackGo, body.plan-mode [data-act=through]{display:none!important}
+body.plan-mode.placing #plan2d{cursor:crosshair}
+body.placing #planNote{display:none}
+#planNote{position:absolute;left:14px;right:14px;top:14px;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--mute);font-size:12px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+#planNote[hidden]{display:none}
+#planNote button{border:1px solid var(--line2);background:#2d2927;color:var(--text);border-radius:7px;padding:4px 12px;cursor:pointer}
 .seg.mini{padding:2px}.seg.mini button{padding:3px 10px;font-size:11.5px}
 #rackCard{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:5px}
 #rackCard .rhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
@@ -197,6 +215,8 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 <main id="view" tabindex="0" aria-label="3D stable view">
   <div id="labels"></div>
   <div id="cross" class="hud"></div>
+  <canvas id="plan2d"></canvas>
+  <div id="planNote" hidden>3D graphics aren't available in this browser, so this is the plan view. Turn on hardware acceleration in the browser settings for the 3D walk-through. <button onclick="this.parentElement.hidden=true">OK</button></div>
   <div id="hint" hidden></div>
   <div id="throughBar" hidden><span class="dot"></span><b id="throughName"></b><small>drag to turn · scroll to zoom</small><button id="throughExit" class="btn">Exit <kbd>Esc</kbd></button></div>
   <div id="minimapWrap"><button class="mmbig" onclick="this.closest('#minimapWrap').classList.toggle('big')" title="Enlarge">⤢</button><canvas id="minimap" width="600" height="290" title="Click to go there"></canvas></div>
@@ -247,7 +267,6 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 
 <div id="loader"><div class="lbox"><img class="logo" src="assets/hcs_logo.png" alt="HCS"><h1>Al Ain Stud</h1><p>CCTV camera location planner</p><div class="track"><div id="loadBar"></div></div><div id="loadMsg">Loading…</div></div></div>
 
-<script src="assets/stable_data.js"></script>
 <script src="assets/app.js"></script>
 </body>
 </html>

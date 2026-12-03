@@ -29,3 +29,14 @@ Commit the rebuilt `assets/app.js` together with the source.
 - **Best spot** in the planner places the network rack in the room that gives the shortest total cable. If one rack cannot reach
   every camera within 90 m, it adds an edge switch cabinet on the far side, linked by fibre.
 - Saved layouts use the browser key `hcs_alain_stud_cams_v3`.
+
+### Light by design
+
+- Only the selected camera shows its view. Every planned camera ships with a prepared picture in
+  `assets/views_data.js`, so selecting a camera costs no 3D work. A camera is only rendered live after you change it,
+  or when you walk into its view.
+- The 3D view is only drawn when something changes (you move, or a camera or the rack changes), so it costs nothing while idle.
+- On software graphics (no GPU) the planner lowers resolution and turns off shadows. Without 3D graphics at all, it opens a
+  2D plan view with the same cameras, pictures, rack, cables and report.
+- After changing the default plan (`source/plan.js`), rebuild (`npm run bundle`) and refresh the pictures:
+  `python tools/export_views.py`.
