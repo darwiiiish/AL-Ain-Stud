@@ -3,7 +3,8 @@
   "private": true,
   "description": "Rebuilds Reports/cams_loc/assets/app.js from Reports/cams_loc/source/main.js",
   "scripts": {
-    "bundle": "node build.mjs"
+    "bundle": "node build.mjs",
+    "plan": "node build.mjs plan"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

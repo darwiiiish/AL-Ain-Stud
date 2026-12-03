@@ -18,3 +18,13 @@ npm run bundle
 ```
 
 Commit the rebuilt `assets/app.js` together with the source.
+
+### Camera plan and rack
+
+- The default 60-camera layout is in `source/plan.js`. It comes from the coverage optimizer in `tools/coverage/`:
+  `npm run plan`, then open `tools/coverage/index.html` in a browser. After about 20 seconds it prints a new `plan.js`.
+  It samples the site every 1 m at 1 m height and checks line of sight against walls and roofs. Cameras are 4 MP at 62 px/m
+  (EN 62676-4 "observe"). Living quarters, WCs, kitchens and offices are left out for privacy.
+- **Best spot** in the planner places the network rack in the room that gives the shortest total cable. If one rack cannot reach
+  every camera within 90 m, it adds an edge switch cabinet on the far side, linked by fibre.
+- Saved layouts use the browser key `hcs_alain_stud_cams_v2`.

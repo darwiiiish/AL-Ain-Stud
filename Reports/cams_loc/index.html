@@ -135,6 +135,17 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px 
 #loader.error #loadMsg{color:#f3c3bb}
 @media (max-width:1180px){.title span{display:none}}
 /* minimal additions */
+#rackCard{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:5px}
+#rackCard .rhead{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+#rackCard .rhead b{font-size:13px}
+#rackRoom{color:var(--accent);font-size:12px;font-weight:600}
+#rackCard .rline{font-size:12.5px}
+#rackCard .rline .warn{color:#e6a093}
+#rackCard .rsub{color:var(--mute);font-size:11.5px}
+#rackEdge b{color:var(--text);font-weight:600}
+#rackCard .ractions{display:flex;gap:6px;margin-top:4px}
+#rackCard .ractions .btn{flex:1;justify-content:center;padding:6px 8px;font-size:12px}
+body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 #top{gap:10px}
 .seg button{padding:6px 14px}
 .btn.icon{padding:7px 8px}
@@ -163,6 +174,7 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px 
   </div>
   <div class="grow"></div>
   <button id="btnCov" class="btn toggle" title="Show what every camera covers">Coverage</button>
+  <button id="btnCables" class="btn toggle" title="Show the cable run from every camera to the rack">Cables</button>
   <button id="btnRoofs" class="btn toggle active" title="Show / hide roofs">Roofs</button>
   <button id="btnAdd" class="btn primary" title="Add a camera, then click where to put it"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add camera</button>
   <div class="menuWrap">
@@ -196,6 +208,17 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px 
 </main>
 
 <aside id="panel">
+  <div id="rackCard">
+    <div class="rhead"><b>Network rack</b><span id="rackRoom"></span></div>
+    <div id="rackCable" class="rline"></div>
+    <div id="rackItems" class="rsub"></div>
+    <div id="rackEdge" class="rsub" hidden></div>
+    <div class="ractions">
+      <button id="rackBest" class="btn" title="Put the rack where the cables are shortest">Best spot</button>
+      <button id="rackMove" class="btn" title="Click the floor where the rack should stand">Move</button>
+      <button id="rackGo" class="btn" title="Walk to the rack">Go there</button>
+    </div>
+  </div>
   <div class="phead"><h2>Cameras <span class="badge" id="camCount">0</span></h2></div>
   <div id="feeds"><div id="emptyFeeds" hidden>No cameras yet.<br>Press <b>Add camera</b>, then click a wall in the 3D view.</div></div>
 </aside>
@@ -213,6 +236,8 @@ kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px 
     <div class="row"><span>Zoom a camera</span><span>the <b>Zoom</b> slider</span></div>
     <div class="row"><span>Look through it</span><span>double-click its screen</span></div>
     <div class="row"><span>Whole site</span><span><b>Overview</b> · scroll to zoom</span></div>
+    <div class="row"><span>Network rack</span><span><b>Best spot</b> puts it where cables are shortest</span></div>
+    <div class="row"><span>Cable runs</span><span><b>Cables</b> button</span></div>
     <div class="row"><span>Cancel / go back</span><span><kbd>Esc</kbd></span></div>
   </div>
   <p style="margin:14px 0 0">Your cameras are saved automatically in this browser. You appear on the camera screens as you walk.</p>
