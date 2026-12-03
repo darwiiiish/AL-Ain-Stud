@@ -469,7 +469,7 @@ class CCTV {
   }
   syncVisibility() {
     const sel = state.selected === this;
-    this.frustum.visible = sel;
+    this.frustum.visible = sel && !state.showCoverage;
     coverDirty = true;
     this.frustum.material.opacity = sel ? 0.95 : 0.4;
     this.frustum.material.color.set(sel ? 0xecbf84 : 0xffddb4);
@@ -1072,7 +1072,7 @@ function renderPlanImage(width) {
 const w2m = (x, z, W, H) => [(x - MM.minX) / (MM.maxX - MM.minX) * W, (z - MM.minZ) / (MM.maxZ - MM.minZ) * H];
 function drawCamsOnPlan(ctx, W, H, opts = {}) {
   if (COVER) {
-    if (opts.allCones) { const cv = document.createElement('canvas'); cv.width = covCanvas.width; cv.height = covCanvas.height; opts.missing = paintCover(cv, state.cams, null); ctx.drawImage(cv, 0, 0, W, H); }
+    if (opts.allCones) { const cv = document.createElement('canvas'); cv.width = covCanvas.width; cv.height = covCanvas.height; opts.missing = paintCover(cv, state.cams); ctx.drawImage(cv, 0, 0, W, H); }
     else { if (coverDirty) updateCover(); opts.missing = coverMissing; ctx.drawImage(covCanvas, 0, 0, W, H); }
   }
   if (opts.cables) {
@@ -1130,25 +1130,26 @@ function coverOf(c) {
   if (liveCover.size > 200) liveCover.clear();
   liveCover.set(k, out); return out;
 }
-// paint the seen ground of `list` (others soft, `sel` strong) onto a canvas mapped like the site plan
-function paintCover(cv, list, sel) {
-  const g = cv.getContext('2d'), W = cv.width, H = cv.height, s = W / (MM.maxX - MM.minX), half = COVER ? COVER.cell / 2 : 0.5;
-  g.clearRect(0, 0, W, H); const missing = [];
-  const fill = (c, style) => {
-    const idx = coverOf(c); if (!idx) { missing.push(c); return; }
-    g.fillStyle = style;
-    for (const i of idx) { const [x, z] = COVER.cells[i]; g.fillRect((x - half - MM.minX) * s, (z - half - MM.minZ) * s, 2 * half * s + 0.5, 2 * half * s + 0.5); }
-  };
-  // green reads as "seen" and stands out on sand and concrete
-  for (const c of list) if (c !== sel) fill(c, 'rgba(46,204,113,0.34)');
-  if (sel) fill(sel, 'rgba(46,204,113,0.78)');
+// paint the ground seen by `list` onto a canvas mapped like the site plan: one camera strongly, several as one even map
+const unionCanvas = document.createElement('canvas');
+function paintCover(cv, list) {
+  const W = cv.width, H = cv.height, s = W / (MM.maxX - MM.minX), half = COVER ? COVER.cell / 2 : 0.5;
+  if (unionCanvas.width !== W || unionCanvas.height !== H) { unionCanvas.width = W; unionCanvas.height = H; }
+  const u = unionCanvas.getContext('2d'); u.clearRect(0, 0, W, H); u.fillStyle = '#2ecc71';   // green reads as "seen" on sand and concrete
+  const missing = [];
+  for (const c of list) {
+    const idx = coverOf(c); if (!idx) { missing.push(c); continue; }
+    for (const i of idx) { const [x, z] = COVER.cells[i]; u.fillRect((x - half - MM.minX) * s, (z - half - MM.minZ) * s, 2 * half * s + 0.5, 2 * half * s + 0.5); }
+  }
+  // overlaps do not darken: the union is laid down once at a fixed strength
+  const g = cv.getContext('2d'); g.clearRect(0, 0, W, H); g.globalAlpha = list.length === 1 ? 0.75 : 0.5; g.drawImage(unionCanvas, 0, 0); g.globalAlpha = 1;
   return missing;     // cameras with no shading (drawn as a wedge on the plans)
 }
 let coverMissing = [];
 function updateCover() {
   coverDirty = false;
   const list = state.showCoverage ? state.cams : (state.selected ? [state.selected] : []);
-  coverMissing = paintCover(covCanvas, list, state.selected);
+  coverMissing = paintCover(covCanvas, list);
   covTex.needsUpdate = true; covPlane.visible = !!COVER && list.length > 0;
   invalidate();
 }
