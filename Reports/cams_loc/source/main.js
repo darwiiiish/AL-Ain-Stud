@@ -920,6 +920,8 @@ function orbitPose(outPos, outQuat) {
 }
 const tp = new THREE.Vector3(), tq = new THREE.Quaternion();
 function updateNavigation(dt) {
+  // dragging with the cursor held against a screen edge keeps turning (about half a turn every 2 s)
+  if (look && (look.edgeX || look.edgeY)) lookDrag(look.edgeX * 500 * dt, look.edgeY * 500 * dt);
   const typing = document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
   const k = c => !typing && keys.has(c);
   if (state.mode === 'walk' || state.mode === 'fly') {
@@ -961,6 +963,20 @@ function updateNavigation(dt) {
 
 // pointer look / orbit
 let look = null;
+function lookDrag(dx, dy) {
+  if (state.mode === 'overview') {
+    if (look.button === 2 || look.shift) {
+      const s = orbit.radius * 0.0016; const f = new THREE.Vector3(Math.cos(orbit.theta), 0, Math.sin(orbit.theta)), r = new THREE.Vector3(-Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
+      orbit.target.addScaledVector(r, -dx * s).addScaledVector(f, -dy * s);
+      orbit.target.x = clamp(orbit.target.x, -70, 70); orbit.target.z = clamp(orbit.target.z, -45, 45);
+    } else { orbit.theta += dx * 0.005; orbit.phi = clamp(orbit.phi - dy * 0.004, 8 * DEG, 85 * DEG); }
+  } else if (state.mode === 'walk' || state.mode === 'fly') {
+    player.yaw -= dx * 0.0032; player.pitch = clamp(player.pitch - dy * 0.0028, -85 * DEG, 85 * DEG);
+  } else if (state.mode === 'through' && throughCam) {
+    const kk = throughCam.hfov / $('#view').clientWidth;
+    throughCam.yaw = wrap180(throughCam.yaw - dx * kk); throughCam.tilt = clamp(throughCam.tilt - dy * kk, -15, 90); throughCam.update();
+  }
+}
 function bindViewInput() {
   const v = $('#view');
   v.addEventListener('contextmenu', e => e.preventDefault());
@@ -975,18 +991,11 @@ function bindViewInput() {
     if (state.placing) { onPlaceMove(e); return; }
     if (!look) return;
     const dx = e.clientX - look.x, dy = e.clientY - look.y; look.x = e.clientX; look.y = e.clientY; look.moved += Math.abs(dx) + Math.abs(dy);
-    if (state.mode === 'overview') {
-      if (look.button === 2 || e.shiftKey) {
-        const s = orbit.radius * 0.0016; const f = new THREE.Vector3(Math.cos(orbit.theta), 0, Math.sin(orbit.theta)), r = new THREE.Vector3(-Math.sin(orbit.theta), 0, Math.cos(orbit.theta));
-        orbit.target.addScaledVector(r, -dx * s).addScaledVector(f, -dy * s);
-        orbit.target.x = clamp(orbit.target.x, -70, 70); orbit.target.z = clamp(orbit.target.z, -45, 45);
-      } else { orbit.theta += dx * 0.005; orbit.phi = clamp(orbit.phi - dy * 0.004, 8 * DEG, 85 * DEG); }
-    } else if (state.mode === 'walk' || state.mode === 'fly') {
-      player.yaw -= dx * 0.0032; player.pitch = clamp(player.pitch - dy * 0.0028, -85 * DEG, 85 * DEG);
-    } else if (state.mode === 'through' && throughCam) {
-      const kk = throughCam.hfov / v.clientWidth;
-      throughCam.yaw = wrap180(throughCam.yaw - dx * kk); throughCam.tilt = clamp(throughCam.tilt - dy * kk, -15, 90); throughCam.update();
-    }
+    // the cursor cannot go past the screen edge: while it rests there, keep turning that way (see updateNavigation)
+    look.edgeX = e.screenX <= 1 ? -1 : e.screenX >= screen.width - 2 ? 1 : 0;
+    look.edgeY = e.screenY <= 1 ? -1 : e.screenY >= screen.height - 2 ? 1 : 0;
+    look.shift = e.shiftKey;
+    lookDrag(dx, dy);
   });
   const end = e => {
     if (look && look.moved < 4 && state.mode !== 'through') {
