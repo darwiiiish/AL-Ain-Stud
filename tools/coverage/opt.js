@@ -227,7 +227,8 @@ async function run() {
     const main = Object.entries(zc).sort((a, b) => b[1] - a[1])[0][0];
     return { kind: c.kind, pos: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)], yaw: +(((cf.yaw + 180) % 360 + 360) % 360 - 180).toFixed(1), tilt: cf.tilt, hfov: cf.hf, range: +Math.min(dmax(cf.hf), 30).toFixed(0), zone: main, points: cf.cov.length };
   });
-  const result = { curve, boxCams: boxCams.map(b => ({ id: b.id, pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, spot: b.spot, cover: +(b.cover * 100).toFixed(1), feed: +(b.feed * 100).toFixed(1), rims: +(b.rims * 100).toFixed(1) })), cams, coverage: curve[Math.min(DEFAULT_AREA, chosen.length)], pointsCovered: covered.reduce((a, b) => a + b, 0), points: covPts.length, zoneStats, seconds: +((performance.now() - t0) / 1000).toFixed(1) };
+  const boxCov = boxCams.map(b => { const out = []; covPts.forEach((q, i) => { if (seesPoint(b, new THREE.Vector3(q.x, q.y, q.z), hit)) out.push(i); }); return out; });
+  const result = { cells: covPts.map(q => [q.x, q.z]), areaCov: chosen.map(cf => Array.from(cf.cov)), boxCov, curve, boxCams: boxCams.map(b => ({ id: b.id, pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, spot: b.spot, cover: +(b.cover * 100).toFixed(1), feed: +(b.feed * 100).toFixed(1), rims: +(b.rims * 100).toFixed(1) })), cams, coverage: curve[Math.min(DEFAULT_AREA, chosen.length)], pointsCovered: covered.reduce((a, b) => a + b, 0), points: covPts.length, zoneStats, seconds: +((performance.now() - t0) / 1000).toFixed(1) };
   window.__result = result; log('done', result.coverage, '%');
   showPlan(result);
 }
@@ -273,6 +274,12 @@ ${boxes.map(row).join(',\n')}
 `;
   document.body.innerHTML = `<h3>${area.length} ranked area cameras + ${boxes.length} box cameras · ${r.curve[Math.min(DEFAULT_AREA, area.length)]}% with ${DEFAULT_AREA} area cameras · ${r.seconds} s</h3><p>Copy this into Reports/cams_loc/source/plan.js, then run <code>npm run bundle</code> in tools/ and <code>python tools/export_views.py</code>.</p><textarea style="width:100%;height:70vh">${src}</textarea>`;
   window.__planSource = src;
+  // assets/coverage_data.js: the ground each planned camera sees, keyed by camera pose (same key as the planner)
+  const key = o => [o.pos[0].toFixed(2), o.pos[1].toFixed(2), o.pos[2].toFixed(2), (+o.yaw).toFixed(1), (+o.tilt).toFixed(1), (+o.hfov).toFixed(0)].join('|');
+  const cams = {};
+  area.forEach((o, i) => { cams[key(o)] = r.areaCov[i]; });
+  boxes.forEach((o, i) => { cams[key(o)] = r.boxCov[i]; });
+  window.__coverageSource = `// Ground seen by every planned camera (1 m cells at 1 m height, walls and roofs block the view). Made by tools/coverage.\nwindow.HCS_COVERAGE = ${JSON.stringify({ cell: 1, cells: r.cells, cams })};\n`;
 }
 
 // ---- boxes: split the merged stall floors / feeders into connected pieces and name them from the door plaques

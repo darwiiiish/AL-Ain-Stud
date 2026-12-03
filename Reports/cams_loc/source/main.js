@@ -463,13 +463,14 @@ class CCTV {
     this.label.textContent = this.name;
     this.dirty = 2;
     if (this.card) refreshCard(this);
-    rackDirty = true; invalidate();
+    rackDirty = true; coverDirty = true; invalidate();
     if (PLAN_ONLY && this.card && state.selected === this) showStill(this);
     if (this.card && !this.box) updateAreaInfo();   // an edited area camera makes it your own layout
   }
   syncVisibility() {
     const sel = state.selected === this;
-    this.frustum.visible = sel || state.showCoverage;
+    this.frustum.visible = sel;
+    coverDirty = true;
     this.frustum.material.opacity = sel ? 0.95 : 0.4;
     this.frustum.material.color.set(sel ? 0xecbf84 : 0xffddb4);
     this.label.classList.toggle('sel', sel);
@@ -500,8 +501,7 @@ const RACK_TOP = 1.2;       // cable entry at the top of the cabinet
 const SLACK = 3;            // service loops and terminations, per run (m)
 const MAX_RUN = 90;         // Ethernet permanent link limit, leaving 10 m for patch leads
 const UNIT = 0.0445;        // 1U
-// main rack (NVR, PC, router, UPS, PoE) and, when one rack cannot reach every camera within MAX_RUN,
-// an edge cabinet (PoE switch + small UPS) on the far side, linked to the main rack by one fibre.
+// one rack: NVR, PC, router, UPS and PoE switches; runs longer than MAX_RUN are flagged (PoE extender needed)
 const rack = { pos: new THREE.Vector3(-12.1, 0, 22.6), yaw: 180, room: 'Electrical room', edge: null };
 let rackDirty = true, rackModelKey = '';
 const rackGroup = new THREE.Group(); scene.add(rackGroup);
@@ -533,35 +533,18 @@ function againstWall(r, x, z) {
 }
 // Shortest total cable. For one cabinet the per-axis median minimises sum(|dx|+|dz|); it is clamped into each room.
 // If no room keeps every run within MAX_RUN, try every main/edge room pair (2-median, uplink included).
+// One rack, in the room that gives the shortest total cable. For one cabinet the per-axis median minimises
+// sum(|dx|+|dz|); it is clamped into each room and the cheapest room wins.
 function bestRackSpot() {
   const cams = state.cams; if (!cams.length) return { main: againstWall(RACK_ROOMS[0], -12.1, 20), edge: null };
   const mx = median(cams.map(c => c.pos.x)), mz = median(cams.map(c => c.pos.z));
-  let single = null;
-  for (const r of RACK_ROOMS) {
-    const [x, z] = inRoom(r, mx, mz); let tot = 0, max = 0;
-    for (const c of cams) { const L = runTo(c, x, z); tot += L; max = Math.max(max, L); }
-    if (max <= MAX_RUN && (!single || tot < single.tot)) single = { r, x, z, tot };
-  }
-  if (single) return { main: againstWall(single.r, single.x, single.z), edge: null };
   let best = null;
-  for (const A of RACK_ROOMS) for (const B of RACK_ROOMS) {
-    if (A === B) continue;
-    let [ax, az] = inRoom(A, mx, mz), [bx, bz] = inRoom(B, mx, mz);
-    let gA = cams, gB = [];
-    for (let it = 0; it < 12; it++) {
-      gA = []; gB = [];
-      for (const c of cams) (runTo(c, ax, az) <= runTo(c, bx, bz) ? gA : gB).push(c);
-      if (gA.length) [ax, az] = inRoom(A, median(gA.map(c => c.pos.x)), median(gA.map(c => c.pos.z)));
-      if (gB.length) [bx, bz] = inRoom(B, median(gB.map(c => c.pos.x)), median(gB.map(c => c.pos.z)));
-    }
-    let tot = Math.abs(ax - bx) + Math.abs(az - bz) + 2 * (TRAY_H - RACK_TOP) + 2 * SLACK, max = 0;
-    for (const c of cams) { const L = Math.min(runTo(c, ax, az), runTo(c, bx, bz)); tot += L; max = Math.max(max, L); }
-    const ok = max <= MAX_RUN;
-    // the cabinet serving more cameras becomes the main rack
-    const cand = { ok, tot, max, main: gA.length >= gB.length ? [A, ax, az] : [B, bx, bz], edge: gA.length >= gB.length ? [B, bx, bz] : [A, ax, az] };
-    if (!best || (ok && !best.ok) || (ok === best.ok && (ok ? tot < best.tot : max < best.max))) best = cand;
+  for (const r of RACK_ROOMS) {
+    const [x, z] = inRoom(r, mx, mz); let tot = 0;
+    for (const c of cams) tot += runTo(c, x, z);
+    if (!best || tot < best.tot) best = { r, x, z, tot };
   }
-  return { main: againstWall(...best.main), edge: againstWall(...best.edge) };
+  return { main: againstWall(best.r, best.x, best.z), edge: null };
 }
 function placeRack(x, z, yaw, room) { rack.pos.set(x, 0, z); rack.yaw = yaw; rack.room = room || roomAt(x, z)?.name || 'Custom spot'; rackDirty = true; }
 function placeEdge(e) { rack.edge = e ? { pos: new THREE.Vector3(e.x, 0, e.z), yaw: e.yaw, room: e.room || roomAt(e.x, e.z)?.name || 'Custom spot' } : null; rackDirty = true; }
@@ -642,7 +625,7 @@ function updateRack() {
   Object.assign(rack, { total, longest, over, uplink: uplinkRun(), eq });
   // panel
   $('#rackRoom').textContent = rack.room;
-  $('#rackCable').innerHTML = state.cams.length ? `Cable ≈ <b>${Math.round(total).toLocaleString()} m</b> · longest ${Math.round(longest)} m` + (over ? ` · <span class="warn">${over} over ${MAX_RUN} m</span>` : '') : 'No cameras yet';
+  $('#rackCable').innerHTML = state.cams.length ? `Cable ≈ <b>${Math.round(total).toLocaleString()} m</b> · longest ${Math.round(longest)} m` + (over ? ` · <span class="warn" title="Runs over ${MAX_RUN} m need a PoE extender">${over} over ${MAX_RUN} m</span>` : '') : 'No cameras yet';
   $('#rackItems').textContent = `NVR ${eq.nvr} ch · ${eq.ports} × PoE switch · UPS ${(eq.ups / 1000).toFixed(1)} kVA · router · PC`;
   $('#rackEdge').hidden = !rack.edge;
   if (rack.edge) $('#rackEdge').innerHTML = `+ edge switch in <b>${rack.edge.room}</b> for ${eq.nE} cameras · fibre link ${Math.round(rack.uplink)} m`;
@@ -656,7 +639,7 @@ function goToRack() {
 const cabJSON = c => ({ pos: [+c.pos.x.toFixed(2), 0, +c.pos.z.toFixed(2)], yaw: c.yaw, room: c.room });
 function rackJSON() { return { ...cabJSON(rack), edge: rack.edge ? cabJSON(rack.edge) : null }; }
 function applyRackJSON(r) {
-  if (r && Array.isArray(r.pos)) { placeRack(r.pos[0], r.pos[2], r.yaw ?? 0, r.room); placeEdge(r.edge && Array.isArray(r.edge.pos) ? { x: r.edge.pos[0], z: r.edge.pos[2], yaw: r.edge.yaw ?? 0, room: r.edge.room } : null); }
+  if (r && Array.isArray(r.pos)) { placeRack(r.pos[0], r.pos[2], r.yaw ?? 0, r.room); placeEdge(null); }
   else applyBestSpot();
 }
 
@@ -764,7 +747,7 @@ function addCam(o, select = true) {
 }
 function deleteCam(cam) {
   if (state.mode === 'through' && throughCam === cam) toggleThrough(null);
-  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true; invalidate();
+  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true; coverDirty = true; invalidate();
   if (state.selected === cam) state.selected = null;
   updateCount(); save(); toast(`Deleted ${cam.name}`);
 }
@@ -1088,6 +1071,10 @@ function renderPlanImage(width) {
 }
 const w2m = (x, z, W, H) => [(x - MM.minX) / (MM.maxX - MM.minX) * W, (z - MM.minZ) / (MM.maxZ - MM.minZ) * H];
 function drawCamsOnPlan(ctx, W, H, opts = {}) {
+  if (COVER) {
+    if (opts.allCones) { const cv = document.createElement('canvas'); cv.width = covCanvas.width; cv.height = covCanvas.height; opts.missing = paintCover(cv, state.cams, null); ctx.drawImage(cv, 0, 0, W, H); }
+    else { if (coverDirty) updateCover(); opts.missing = coverMissing; ctx.drawImage(covCanvas, 0, 0, W, H); }
+  }
   if (opts.cables) {
     ctx.save(); ctx.lineWidth = opts.lw || 1;
     for (const c of state.cams) {
@@ -1102,8 +1089,8 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
     const [x, y] = w2m(c.pos.x, c.pos.z, W, H);
     const a = -c.yaw * DEG, half = c.hfov * DEG / 2, len = Math.min(c.range, 30) / (MM.maxX - MM.minX) * W * (opts.coneScale || 1);
     const sel = state.selected === c;
-    // cones: the selected camera, or all of them when Coverage is on (always in the report)
-    if (sel || state.showCoverage || opts.allCones) {
+    // cones: only where no shaded ground is known (the shading is drawn first, see below)
+    if ((sel || state.showCoverage || opts.allCones) && (!COVER || (opts.missing || []).includes(c))) {
       ctx.beginPath(); ctx.moveTo(x, y); ctx.arc(x, y, len, a - half, a + half); ctx.closePath();
       ctx.fillStyle = sel ? 'rgba(236,191,132,0.35)' : 'rgba(236,191,132,0.18)'; ctx.fill();
       ctx.strokeStyle = sel ? 'rgba(236,191,132,0.95)' : 'rgba(236,191,132,0.5)'; ctx.lineWidth = opts.lw || 1; ctx.stroke();
@@ -1112,6 +1099,60 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
     if (opts.labels) { ctx.font = `600 ${opts.font || 11}px Inter, system-ui, sans-serif`; ctx.fillStyle = '#161311'; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 3; const t = `CAM-${String(c.id).padStart(2, '0')}`; ctx.strokeText(t, x + 7, y - 7); ctx.fillText(t, x + 7, y - 7); }
   }
 }
+
+// ------------------------------------------------------------------ seen area (shaded ground)
+// The ground every planned camera sees ships in assets/coverage_data.js (1 m cells, walls block the view).
+// A camera moved away from the plan is worked out here against the walls (3D only; the 2D plan falls back to a wedge).
+let COVER = null, coverDirty = true;
+const liveCover = new Map();
+const COV_PX = 6;                                      // pixels per metre of the shading canvas
+const covCanvas = document.createElement('canvas');
+covCanvas.width = Math.round((MM.maxX - MM.minX) * COV_PX); covCanvas.height = Math.round((MM.maxZ - MM.minZ) * COV_PX);
+const covTex = new THREE.CanvasTexture(covCanvas); covTex.colorSpace = THREE.SRGBColorSpace;
+const covPlane = new THREE.Mesh(new THREE.PlaneGeometry(MM.maxX - MM.minX, MM.maxZ - MM.minZ),
+  new THREE.MeshBasicMaterial({ map: covTex, transparent: true, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+covPlane.rotation.x = -Math.PI / 2; covPlane.position.set((MM.minX + MM.maxX) / 2, 0.12, (MM.minZ + MM.maxZ) / 2);
+covPlane.layers.set(LAYER_GIZMO); covPlane.renderOrder = 2; covPlane.visible = false; scene.add(covPlane);
+function coverOf(c) {
+  if (!COVER) return null;
+  const k = poseKey(c); if (COVER.cams[k]) return COVER.cams[k];
+  if (liveCover.has(k)) return liveCover.get(k);
+  if (!collider) return null;
+  c.cam.updateMatrixWorld(); const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(c.cam.projectionMatrix, c.cam.matrixWorldInverse));
+  // same rule as the optimizer: as far as a 4 MP camera still gives 62 px/m with this lens (9 m inside a box)
+  const reach = c.box ? 9 : 2688 / (2 * 62 * Math.tan(c.hfov * DEG / 2));
+  const o = c.cam.position, ray = new THREE.Ray(), p = new THREE.Vector3(), out = [];
+  COVER.cells.forEach(([x, z], i) => {
+    p.set(x, 1.0, z); const L = p.distanceTo(o); if (L > reach || !fr.containsPoint(p)) return;
+    ray.origin.copy(o); ray.direction.copy(p).sub(o).divideScalar(L);
+    const h = collider.raycastFirst(ray, THREE.DoubleSide); if (!h || h.distance > L - 0.15) out.push(i);
+  });
+  if (liveCover.size > 200) liveCover.clear();
+  liveCover.set(k, out); return out;
+}
+// paint the seen ground of `list` (others soft, `sel` strong) onto a canvas mapped like the site plan
+function paintCover(cv, list, sel) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, s = W / (MM.maxX - MM.minX), half = COVER ? COVER.cell / 2 : 0.5;
+  g.clearRect(0, 0, W, H); const missing = [];
+  const fill = (c, style) => {
+    const idx = coverOf(c); if (!idx) { missing.push(c); return; }
+    g.fillStyle = style;
+    for (const i of idx) { const [x, z] = COVER.cells[i]; g.fillRect((x - half - MM.minX) * s, (z - half - MM.minZ) * s, 2 * half * s + 0.5, 2 * half * s + 0.5); }
+  };
+  // green reads as "seen" and stands out on sand and concrete
+  for (const c of list) if (c !== sel) fill(c, 'rgba(46,204,113,0.34)');
+  if (sel) fill(sel, 'rgba(46,204,113,0.78)');
+  return missing;     // cameras with no shading (drawn as a wedge on the plans)
+}
+let coverMissing = [];
+function updateCover() {
+  coverDirty = false;
+  const list = state.showCoverage ? state.cams : (state.selected ? [state.selected] : []);
+  coverMissing = paintCover(covCanvas, list, state.selected);
+  covTex.needsUpdate = true; covPlane.visible = !!COVER && list.length > 0;
+  invalidate();
+}
+
 function drawRackOnPlan(ctx, W, H, s = 1) {
   if (rack.edge) {
     const [ex, ey] = w2m(rack.edge.pos.x, rack.edge.pos.z, W, H), [mx, my] = w2m(rack.pos.x, rack.pos.z, W, H), [cx] = w2m(rack.pos.x, rack.edge.pos.z, W, H);
@@ -1296,6 +1337,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   updateNavigation(dt); updateAvatar(dt); avatarFeeds();
   if (rackDirty) updateRack();
+  if (coverDirty) updateCover();
   const W = window.innerWidth, H = window.innerHeight, v = viewRect();
   const moved = mainCam.position.distanceToSquared(lastPose.p) > 1e-8 || Math.abs(mainCam.quaternion.dot(lastPose.q)) < 0.9999999;
   const viewDue = moved || drawnVersion !== viewVersion;
@@ -1392,7 +1434,7 @@ function openReport() {
   <table><tbody>${rackGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${rackGroup.userData.totalU}U floor cabinet, 600 × 800 mm</b></td></tr></tbody></table>
   ${rack.edge ? `<p><b>Edge switch cabinet: ${esc(rack.edge.room)}</b> · E ${rack.edge.pos.x.toFixed(1)} m, N ${(-rack.edge.pos.z).toFixed(1)} m (dark square) · serves ${rack.eq.nE} cameras that are too far for the main rack · linked by single-mode fibre, about ${Math.round(rack.uplink)} m (dashed line).</p>
   <table><tbody>${edgeGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${edgeGroup.userData.totalU}U wall cabinet, 600 × 600 mm</b></td></tr></tbody></table>` : ''}
-  <p>Cable: about <b>${Math.round(rack.total).toLocaleString()} m</b> of Cat6 in total, longest run ${Math.round(rack.longest)} m${rack.over ? `, <b>${rack.over} runs over ${MAX_RUN} m</b>` : ` (all within ${MAX_RUN} m)`}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated load: main rack ${rack.eq.watts} W${rack.edge ? `, edge cabinet ${rack.eq.edgeWatts} W` : ''}.</p>
+  <p>Cable: about <b>${Math.round(rack.total).toLocaleString()} m</b> of Cat6 in total, longest run ${Math.round(rack.longest)} m${rack.over ? `. <b>${rack.over} runs are over ${MAX_RUN} m and need a PoE extender</b> (red on the plan)` : ` (all within ${MAX_RUN} m)`}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated load: main rack ${rack.eq.watts} W${rack.edge ? `, edge cabinet ${rack.eq.edgeWatts} W` : ''}.</p>
   <h2>Camera schedule</h2><table><thead><tr>${head.map(h => `<th>${esc(h.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map(h => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table>
   <h2>Camera views</h2><div class="grid">${shots.map(s => `<figure>${s.url ? `<img src="${s.url}">` : '<div style="aspect-ratio:16/9;border:1px dashed #d2c4b5;border-radius:6px;display:grid;place-items:center;color:#766a5e">No picture (view changed)</div>'}<figcaption><b>CAM-${pad2(s.c.id)}</b> ${esc(s.c.name)} — ${s.c.type}, ${s.c.mount} mount, ${s.c.pos.y.toFixed(1)} m high, bearing ${s.c.bearing().toFixed(0)}°, tilt ${s.c.tilt.toFixed(0)}°, ${s.c.hfov.toFixed(0)}° (${lensMM(s.c.hfov).toFixed(1)} mm)</figcaption></figure>`).join('')}</div>
   </body></html>`;
@@ -1421,6 +1463,7 @@ async function boot() {
   try {
     setLoad(4, 'Loading pictures…');
     await loadScript('assets/views_data.js'); VIEWS = window.HCS_VIEWS || null;
+    await loadScript('assets/coverage_data.js'); COVER = window.HCS_COVERAGE || null;
     if (VIEWS?.plan) planImg = await loadImage(VIEWS.plan).catch(() => null);
     if (PLAN_ONLY) {
       document.body.classList.add('plan-mode'); setLoad(70, 'Preparing the plan…');
@@ -1439,10 +1482,10 @@ async function boot() {
     if (PLAN_ONLY) bindPlanView(); else { bindViewInput(); bindPad(); bindMinimap(); }
     $$('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
     $('#btnAdd').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'new' }));
-    $('#btnCov').addEventListener('click', () => { state.showCoverage = !state.showCoverage; $('#btnCov').classList.toggle('active', state.showCoverage); state.cams.forEach(c => c.syncVisibility()); invalidate(); });
+    $('#btnCov').addEventListener('click', () => { state.showCoverage = !state.showCoverage; $('#btnCov').classList.toggle('active', state.showCoverage); state.cams.forEach(c => c.syncVisibility()); coverDirty = true; invalidate(); });
     $('#btnRoofs').addEventListener('click', () => { state.showRoofs = !state.showRoofs; applyRoofs(); });
     $('#btnCables').addEventListener('click', () => { state.showCables = !state.showCables; cableLines.visible = state.showCables; $('#btnCables').classList.toggle('active', state.showCables); invalidate(); });
-    $('#rackBest').addEventListener('click', () => { applyBestSpot(); updateRack(); save(); toast(`Best spot: ${rack.room}${rack.edge ? ' + edge switch in ' + rack.edge.room : ''} · cable ≈ ${Math.round(rack.total).toLocaleString()} m`); });
+    $('#rackBest').addEventListener('click', () => { applyBestSpot(); updateRack(); save(); toast(`Best spot: ${rack.room} · cable ≈ ${Math.round(rack.total).toLocaleString()} m`); });
     $('#rackMove').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'rack' }));
     $('#rackGo').addEventListener('click', goToRack);
     $$('#camFilter button').forEach(b => b.addEventListener('click', () => { camFilter = b.dataset.f; applyFilter(); feedList.scrollTop = 0; }));
@@ -1479,7 +1522,7 @@ async function boot() {
       walkPose(mainCam.position, mainCam.quaternion);
       requestAnimationFrame(t => { last = t; frame(t); });
     }
-    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, setAreaCount, maxArea: PLAN_AREA.length, soft: SOFT, planOnly: PLAN_ONLY,
+    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, setAreaCount, maxArea: PLAN_AREA.length, coverOf, liveCover, soft: SOFT, planOnly: PLAN_ONLY,
       planPoint: id => { const c = state.cams.find(k => k.id === id), r = $('#plan2d').getBoundingClientRect(), [x, y] = w2m(c.pos.x, c.pos.z, planImg.width, planImg.height); return [r.left + planView.x + x * planView.s, r.top + planView.y + y * planView.s]; } };
   } catch (err) {
     console.error(err);
