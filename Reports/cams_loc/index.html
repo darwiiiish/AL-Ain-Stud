@@ -152,6 +152,8 @@ body.plan-mode.placing #plan2d{cursor:crosshair}
 body.placing #planNote{display:none}
 #planNote{position:absolute;left:14px;right:14px;top:14px;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--mute);font-size:12px;display:flex;gap:10px;align-items:center;justify-content:space-between}
 #planNote[hidden]{display:none}
+#planNote b{color:var(--text)}
+#planNote .pnb{display:flex;gap:6px;flex:none}
 #planNote button{border:1px solid var(--line2);background:#2d2927;color:var(--text);border-radius:7px;padding:4px 12px;cursor:pointer}
 .seg.mini{padding:2px}.seg.mini button{padding:3px 10px;font-size:11.5px}
 #rackCard{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:5px}
@@ -216,7 +218,7 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
   <div id="labels"></div>
   <div id="cross" class="hud"></div>
   <canvas id="plan2d"></canvas>
-  <div id="planNote" hidden>3D graphics aren't available in this browser, so this is the plan view. Turn on hardware acceleration in the browser settings for the 3D walk-through. <button onclick="this.parentElement.hidden=true">OK</button></div>
+  <div id="planNote" hidden><span><b>Plan view: 3D is not available right now.</b> <span id="planWhy"></span></span><span class="pnb"><button onclick="location.reload()">Try 3D again</button><button onclick="this.closest('#planNote').hidden=true">OK</button></span></div>
   <div id="hint" hidden></div>
   <div id="throughBar" hidden><span class="dot"></span><b id="throughName"></b><small>drag to turn · scroll to zoom</small><button id="throughExit" class="btn">Exit <kbd>Esc</kbd></button></div>
   <div id="minimapWrap"><button class="mmbig" onclick="this.closest('#minimapWrap').classList.toggle('big')" title="Enlarge">⤢</button><canvas id="minimap" width="600" height="290" title="Click to go there"></canvas></div>

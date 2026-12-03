@@ -22,11 +22,12 @@ const LAYER_ROOF = 1, LAYER_GIZMO = 3, LAYER_AVATAR = 4;
 // ------------------------------------------------------------------ renderer / scene
 const canvas = $('#gl');
 // 3D needs WebGL 2. Without it (no graphics card, or the browser blocked it) the page runs as a 2D plan.
-let renderer = null;
+let renderer = null, glWhy = '';
+canvas.addEventListener('webglcontextcreationerror', e => { glWhy = e.statusMessage || glWhy; }, { once: true });
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' });
-  if (!renderer.capabilities.isWebGL2) { renderer.dispose(); renderer = null; }
-} catch (e) { renderer = null; }
+  if (!renderer.capabilities.isWebGL2) { renderer.dispose(); renderer = null; glWhy = glWhy || 'WebGL 2 is not supported'; }
+} catch (e) { renderer = null; glWhy = glWhy || e.message || ''; }
 const PLAN_ONLY = !renderer;
 // software rendering (no GPU): keep the pixel count and effects low
 const SOFT = !!renderer && !/[?&]hq/.test(location.search) && (() => {   // ?hq forces full quality (used to prepare pictures)
@@ -1425,7 +1426,7 @@ async function boot() {
     setLoad(100, 'Ready');
     setTimeout(() => $('#loader').classList.add('done'), 250);
     if (PLAN_ONLY) {
-      $('#planNote').hidden = false; schedulePlan();
+      showPlanNote(); schedulePlan();
     } else {
       applyRoofs(); setMode('walk');
       walkPose(mainCam.position, mainCam.quaternion);
@@ -1444,6 +1445,14 @@ boot();
 // ------------------------------------------------------------------ 2D plan mode (no 3D graphics)
 const planView = { s: 1, x: 0, y: 0, fitted: false };
 let planQueued = false;
+// why there is no 3D, in plain words, with what to do about it
+function showPlanNote() {
+  const blocked = /blocked|context loss|lost/i.test(glWhy);
+  $('#planWhy').textContent = blocked
+    ? 'Edge has blocked 3D graphics for this page after earlier graphics resets. Close every Edge window and open the planner again to get the 3D view back.'
+    : 'This browser is not giving the page 3D graphics' + (glWhy ? ` (${glWhy.replace(/\.$/, '')})` : '') + '. Close every browser window and open the planner again. If this still shows, turn on Settings → System → "Use graphics acceleration when available" and restart the browser.';
+  $('#planNote').hidden = false;
+}
 function schedulePlan() { if (!PLAN_ONLY || planQueued) return; planQueued = true; requestAnimationFrame(() => { planQueued = false; drawPlan2D(); }); }
 function planFit() {
   const r = $('#plan2d').getBoundingClientRect(); if (!planImg || !r.width) return;
