@@ -16,7 +16,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const STORE_KEY = 'hcs_alain_stud_cams_v2';
+const STORE_KEY = 'hcs_alain_stud_cams_v3';
 const LAYER_ROOF = 1, LAYER_GIZMO = 3, LAYER_AVATAR = 4;
 
 // ------------------------------------------------------------------ renderer / scene
@@ -388,13 +388,14 @@ class CCTV {
     this.id = o.id ?? state.nextId++;
     state.nextId = Math.max(state.nextId, this.id + 1);
     this.name = o.name || `Camera ${String(this.id).padStart(2, '0')}`;
+    this.box = !!o.box;            // indoor camera inside a horse box
     this.type = o.type || 'bullet';
     this.mount = o.mount || 'wall';
     this.pos = new THREE.Vector3().fromArray(o.pos);
     this.yaw = o.yaw ?? 0; this.tilt = o.tilt ?? 20; this.hfov = o.hfov ?? 90; this.range = o.range ?? 18;
     this.cam = new THREE.PerspectiveCamera(vfovFromH(this.hfov, FEED_ASPECT), FEED_ASPECT, 0.08, 400);
     this.cam.layers.enable(LAYER_ROOF); this.cam.layers.enable(LAYER_AVATAR);
-    this.rt = new THREE.WebGLRenderTarget(512, 288, { samples: 0, type: THREE.HalfFloatType });
+    this.rt = new THREE.WebGLRenderTarget(320, 180, { samples: 0, type: THREE.HalfFloatType });   // grows when its card is on screen
     this.rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.dirty = 2;
     this.group = new THREE.Group(); gizmoRoot.add(this.group);
@@ -456,7 +457,7 @@ class CCTV {
     gizmoRoot.remove(this.group); scene.remove(this.frustum); this.frustum.geometry.dispose();
     this.rt.dispose(); this.label.remove(); this.card?.remove();
   }
-  toJSON() { return { id: this.id, name: this.name, type: this.type, mount: this.mount, pos: this.pos.toArray().map(v => +v.toFixed(3)), yaw: +this.yaw.toFixed(2), tilt: +this.tilt.toFixed(2), hfov: +this.hfov.toFixed(1), range: this.range }; }
+  toJSON() { return { id: this.id, name: this.name, ...(this.box ? { box: true } : {}), type: this.type, mount: this.mount, pos: this.pos.toArray().map(v => +v.toFixed(3)), yaw: +this.yaw.toFixed(2), tilt: +this.tilt.toFixed(2), hfov: +this.hfov.toFixed(1), range: this.range }; }
   bearing() { return ((90 - this.yaw) % 360 + 360) % 360; }
 }
 
@@ -721,6 +722,7 @@ function refreshCard(cam) {
 const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b / 45) % 8];
 
 function selectCam(cam, scroll) {
+  if (cam && cam.card?.hidden) { camFilter = 'all'; applyFilter(); }   // selecting from a 3D tag shows its card
   state.selected = cam;
   state.cams.forEach(c => c.syncVisibility());
   if (cam && scroll) cam.card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -728,6 +730,7 @@ function selectCam(cam, scroll) {
 }
 function addCam(o, select = true) {
   const cam = new CCTV(o); state.cams.push(cam); makeCard(cam); rackDirty = true;
+  if (camFilter !== 'all') cam.card.hidden = (camFilter === 'box') !== cam.box;
   if (select) selectCam(cam, true);
   updateCount(); save(); return cam;
 }
@@ -736,6 +739,11 @@ function deleteCam(cam) {
   state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true;
   if (state.selected === cam) state.selected = null;
   updateCount(); save(); toast(`Deleted ${cam.name}`);
+}
+let camFilter = 'all';
+function applyFilter() {
+  for (const c of state.cams) if (c.card) c.card.hidden = camFilter !== 'all' && (camFilter === 'box') !== c.box;
+  $$('#camFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === camFilter));
 }
 function updateCount() {
   $('#camCount').textContent = state.cams.length;
@@ -1317,6 +1325,7 @@ async function boot() {
     $('#rackBest').addEventListener('click', () => { applyBestSpot(); updateRack(); save(); toast(`Best spot: ${rack.room}${rack.edge ? ' + edge switch in ' + rack.edge.room : ''} · cable ≈ ${Math.round(rack.total).toLocaleString()} m`); });
     $('#rackMove').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'rack' }));
     $('#rackGo').addEventListener('click', goToRack);
+    $$('#camFilter button').forEach(b => b.addEventListener('click', () => { camFilter = b.dataset.f; applyFilter(); feedList.scrollTop = 0; }));
     $('#btnMenu').addEventListener('click', e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; });
     $('#menu').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('#btnReset')) closeMenu(); });
     document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #btnMenu')) closeMenu(); });
