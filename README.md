@@ -21,14 +21,17 @@ Commit the rebuilt `assets/app.js` together with the source.
 
 ### Camera plan and rack
 
-- The default layout (60 area cameras + one indoor camera per horse box, 105 in all) is in `source/plan.js`. It comes from the coverage optimizer in `tools/coverage/`:
+- **Area cameras** (top of the camera list) sets how many area cameras you want, 0 to 105. They are placed for the most coverage and the
+  coverage is shown next to it. Every box always keeps its own camera. The rack moves to its best spot after each change.
+- The plan is in `source/plan.js`: area cameras ranked so the best layout for n cameras is the first n, their coverage for every n,
+  and one indoor camera per horse box. Default: 60 area cameras. It comes from the coverage optimizer in `tools/coverage/`:
   `npm run plan`, then open `tools/coverage/index.html` in a browser. After about 20 seconds it prints a new `plan.js`.
   It samples the site every 1 m at 1 m height and checks line of sight against walls and roofs. Cameras are 4 MP at 62 px/m
   (EN 62676-4 "observe"). Living quarters, WCs, kitchens and offices are left out for privacy.
   Each box camera is the wall spot, aim and lens that sees every food and water surface in its box and the most of the box.
 - **Best spot** in the planner places the network rack in the room that gives the shortest total cable. If one rack cannot reach
   every camera within 90 m, it adds an edge switch cabinet on the far side, linked by fibre.
-- Saved layouts use the browser key `hcs_alain_stud_cams_v3`.
+- Saved layouts use the browser key `hcs_alain_stud_cams_v4`.
 
 ### Light by design
 

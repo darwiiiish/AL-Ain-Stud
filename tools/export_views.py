@@ -21,9 +21,10 @@ with sync_playwright() as p:
     pg.evaluate("localStorage.clear()")  # always the default plan
     pg.reload(); pg.wait_for_selector('#loader.done', state='attached', timeout=300000)
     pg.set_default_timeout(900000)
+    pg.evaluate('__app.setAreaCount(__app.maxArea, true)')   # every ranked area camera + every box
     data = pg.evaluate('__app.exportViews()')
     b.close()
 srv.shutdown()
 out = SITE / 'assets' / 'views_data.js'
-out.write_text('// Prepared pictures: site plan + the view of every planned camera (tools/export_views.py)\nwindow.HCS_VIEWS = ' + json.dumps(data, separators=(',', ':')) + ';\n', encoding='utf8')
+out.write_text('// Prepared pictures: site plan + the view of every ranked area camera and box camera, keyed by camera pose (tools/export_views.py)\nwindow.HCS_VIEWS = ' + json.dumps(data, separators=(',', ':')) + ';\n', encoding='utf8')
 print(f'{len(data["views"])} views, {out.stat().st_size / 1e6:.1f} MB -> {out}')

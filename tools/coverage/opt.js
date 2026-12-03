@@ -10,7 +10,8 @@ THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const DEG = Math.PI / 180;
-const MAX_CAMS = 60;
+const MAX_AREA = 120;        // area cameras ranked (the planner lets you pick any count up to this)
+const DEFAULT_AREA = 60;
 const PX_W = 2688;            // 4 MP sensor width (px)
 const PPM = 62;               // EN 62676-4 "observe" pixel density (px/m)
 const LENSES = [100, 60];     // horizontal FOV options (deg): 2.8 mm and 4 mm class
@@ -195,40 +196,26 @@ async function run() {
   const gainOf = cf => { let g = 0; for (const i of cf.cov) if (!covered[i]) g += W[i]; return g / cost(cf.ci); };
   for (const cf of configs) cf.ub = gainOf(cf);
   configs.sort((a, b) => b.ub - a.ub);
-  const chosen = [];
-  while (chosen.length < MAX_CAMS) {
-    // lazy evaluation: refresh the top until it stays on top
+  // Greedy ranking: each camera is the one adding the most still-uncovered (weighted) area.
+  // The best layout for n area cameras is then simply the first n, so the planner can change the count instantly.
+  let wsumAll = 0, wpre = 0; covPts.forEach((p, i) => { wsumAll += p.w; if (pre[i]) wpre += p.w; });
+  const chosen = [], curve = [+(wpre / wsumAll * 100).toFixed(1)];
+  let wcovRun = wpre;
+  while (chosen.length < MAX_AREA) {
     let best = null;
     for (;;) {
       configs.sort((a, b) => b.ub - a.ub);
       const top = configs[0]; top.ub = gainOf(top);
       if (top.ub >= (configs[1] ? configs[1].ub : 0)) { best = top; break; }
     }
-    if (!best || best.ub < 2.5) break;
-    for (const i of best.cov) covered[i] = 1;
+    if (!best || best.ub < 0.3) break;
+    for (const i of best.cov) if (!covered[i]) { covered[i] = 1; wcovRun += W[i]; }
     chosen.push(best); best.ub = -1;
+    curve.push(+(wcovRun / wsumAll * 100).toFixed(1));
   }
-
-  // ---- swap improvement: replace any camera when another config adds more unique coverage
-  const cnt = new Uint16Array(covPts.length);
-  for (const cf of chosen) for (const i of cf.cov) cnt[i]++;
-  for (let i = 0; i < cnt.length; i++) cnt[i] += pre[i];
-  const uniqueGain = cf => { let g = 0; for (const i of cf.cov) if (cnt[i] === 0) g += W[i]; return g / cost(cf.ci); };
-  for (let pass = 0; pass < 4; pass++) {
-    let swaps = 0;
-    for (let k = 0; k < chosen.length; k++) {
-      const cur = chosen[k];
-      for (const i of cur.cov) cnt[i]--;
-      const curGain = uniqueGain(cur);
-      let best = cur, bg = curGain;
-      for (const cf of configs) { if (cf === cur || chosen.includes(cf)) continue; const g = uniqueGain(cf); if (g > bg + 0.5) { bg = g; best = cf; } }
-      chosen[k] = best; for (const i of best.cov) cnt[i]++;
-      if (best !== cur) swaps++;
-    }
-    log('swap pass', pass, 'swaps', swaps);
-    if (!swaps) break;
-  }
-  covered.fill(0); for (let i = 0; i < cnt.length; i++) covered[i] = cnt[i] > 0 ? 1 : 0;
+  log('ranked', chosen.length, 'coverage at', DEFAULT_AREA, '=', curve[Math.min(DEFAULT_AREA, chosen.length)], '% | at', chosen.length, '=', curve[chosen.length], '%');
+  // stats for the default count
+  covered.set(pre); for (const cf of chosen.slice(0, DEFAULT_AREA)) for (const i of cf.cov) covered[i] = 1;
 
   // ---- results
   const zoneStats = {};
@@ -240,7 +227,7 @@ async function run() {
     const main = Object.entries(zc).sort((a, b) => b[1] - a[1])[0][0];
     return { kind: c.kind, pos: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)], yaw: +(((cf.yaw + 180) % 360 + 360) % 360 - 180).toFixed(1), tilt: cf.tilt, hfov: cf.hf, range: +Math.min(dmax(cf.hf), 30).toFixed(0), zone: main, points: cf.cov.length };
   });
-  const result = { boxCams: boxCams.map(b => ({ id: b.id, pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, spot: b.spot, cover: +(b.cover * 100).toFixed(1), feed: +(b.feed * 100).toFixed(1), rims: +(b.rims * 100).toFixed(1) })), cams, coverage: +(wcov / wsum * 100).toFixed(1), pointsCovered: covered.reduce((a, b) => a + b, 0), points: covPts.length, zoneStats, seconds: +((performance.now() - t0) / 1000).toFixed(1) };
+  const result = { curve, boxCams: boxCams.map(b => ({ id: b.id, pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, spot: b.spot, cover: +(b.cover * 100).toFixed(1), feed: +(b.feed * 100).toFixed(1), rims: +(b.rims * 100).toFixed(1) })), cams, coverage: curve[Math.min(DEFAULT_AREA, chosen.length)], pointsCovered: covered.reduce((a, b) => a + b, 0), points: covPts.length, zoneStats, seconds: +((performance.now() - t0) / 1000).toFixed(1) };
   window.__result = result; log('done', result.coverage, '%');
   showPlan(result);
 }
@@ -261,15 +248,30 @@ function label(c) {
   return LABEL[c.zone] || c.zone;
 }
 function showPlan(r) {
-  const cams = [...r.cams].sort((a, b) => a.pos[0] - b.pos[0] || a.pos[2] - b.pos[2]);
-  const tot = {}, cnt = {}; cams.forEach(c => { const l = label(c); tot[l] = (tot[l] || 0) + 1; });
-  const out = cams.map((c, i) => { const l = label(c); cnt[l] = (cnt[l] || 0) + 1;
-    return { id: i + 1, name: l + (tot[l] > 1 ? ' ' + cnt[l] : ''), type: c.kind === 'ceiling' ? 'dome' : 'bullet', mount: c.kind, pos: c.pos, yaw: c.yaw, tilt: c.tilt, hfov: c.hfov, range: c.range }; });
+  // area cameras stay in ranked order (best first); names count up within each area in that order
+  const tot = {}, cnt = {}; r.cams.forEach(c => { const l = label(c); tot[l] = (tot[l] || 0) + 1; });
+  const area = r.cams.map(c => { const l = label(c); cnt[l] = (cnt[l] || 0) + 1;
+    return { name: l + (tot[l] > 1 ? ' ' + cnt[l] : ''), type: c.kind === 'ceiling' ? 'dome' : 'bullet', mount: c.kind, pos: c.pos, yaw: c.yaw, tilt: c.tilt, hfov: c.hfov, range: c.range }; });
   // one indoor dome per box, high on the wall, seeing the whole box with the feeder and water bowl
-  r.boxCams.forEach(b => out.push({ id: out.length + 1, name: `Box ${b.id}`, box: true, type: 'dome', mount: 'wall', pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, range: 6 }));
+  const boxes = r.boxCams.map(b => ({ name: `Box ${b.id}`, box: true, type: 'dome', mount: 'wall', pos: b.pos, yaw: b.yaw, tilt: b.tilt, hfov: b.hfov, range: 6 }));
   const minView = Math.min(...r.boxCams.map(b => b.cover));
-  const src = `// Camera plan generated by a coverage optimizer over the site model:\n// 1 m sample grid at 1 m height, line of sight against walls and roofs, 4 MP sensor at 62 px/m (EN 62676-4 "observe"),\n// living quarters, WCs, kitchens and offices excluded for privacy. ${cams.length} area cameras + ${r.boxCams.length} box cameras, ${r.coverage}% weighted coverage.\n// Every box camera sees all food and water surfaces in its box and ${minView}-100% of the box.\nexport const PLAN_CAMS = [\n${out.map(o => '  ' + JSON.stringify(o).replace(/,/g, ', ').replace(/":/g, '": ')).join(',\n')}\n];\n`;
-  document.body.innerHTML = `<h3>${out.length} cameras (${cams.length} area + ${r.boxCams.length} boxes) · ${r.coverage}% weighted coverage · ${r.seconds} s</h3><p>Copy this into Reports/cams_loc/source/plan.js, then run <code>npm run bundle</code> in tools/.</p><textarea style="width:100%;height:70vh">${src}</textarea>`;
+  const row = o => '  ' + JSON.stringify(o).replace(/,/g, ', ').replace(/":/g, '": ');
+  const src = `// Camera plan generated by a coverage optimizer over the site model (tools/coverage):
+// 1 m sample grid at 1 m height, line of sight against walls and roofs, 4 MP sensor at 62 px/m (EN 62676-4 "observe"),
+// living quarters, WCs, kitchens and offices excluded for privacy.
+// Area cameras are ranked: each adds the most still-uncovered area, so the best layout for n cameras is the first n.
+// Every box camera sees all food and water surfaces in its box and ${minView}-100% of the box.
+export const DEFAULT_AREA = ${DEFAULT_AREA};
+// weighted coverage (%) of the whole site with n area cameras plus all box cameras, n = 0, 1, 2, ...
+export const PLAN_COVERAGE = [${r.curve.join(', ')}];
+export const PLAN_AREA = [
+${area.map(row).join(',\n')}
+];
+export const PLAN_BOXES = [
+${boxes.map(row).join(',\n')}
+];
+`;
+  document.body.innerHTML = `<h3>${area.length} ranked area cameras + ${boxes.length} box cameras · ${r.curve[Math.min(DEFAULT_AREA, area.length)]}% with ${DEFAULT_AREA} area cameras · ${r.seconds} s</h3><p>Copy this into Reports/cams_loc/source/plan.js, then run <code>npm run bundle</code> in tools/ and <code>python tools/export_views.py</code>.</p><textarea style="width:100%;height:70vh">${src}</textarea>`;
   window.__planSource = src;
 }
 

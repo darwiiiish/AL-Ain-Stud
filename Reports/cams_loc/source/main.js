@@ -6,7 +6,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
-import { PLAN_CAMS } from './plan.js';
+import { DEFAULT_AREA, PLAN_COVERAGE, PLAN_AREA, PLAN_BOXES } from './plan.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
@@ -16,7 +16,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const STORE_KEY = 'hcs_alain_stud_cams_v3';
+const STORE_KEY = 'hcs_alain_stud_cams_v4';
 const LAYER_ROOF = 1, LAYER_GIZMO = 3, LAYER_AVATAR = 4;
 
 // ------------------------------------------------------------------ renderer / scene
@@ -465,6 +465,7 @@ class CCTV {
     if (this.card) refreshCard(this);
     rackDirty = true; invalidate();
     if (PLAN_ONLY && this.card && state.selected === this) showStill(this);
+    if (this.card && !this.box) updateAreaInfo();   // an edited area camera makes it your own layout
   }
   syncVisibility() {
     const sel = state.selected === this;
@@ -767,12 +768,38 @@ function deleteCam(cam) {
   if (state.selected === cam) state.selected = null;
   updateCount(); save(); toast(`Deleted ${cam.name}`);
 }
+// ---- how many area cameras: the system places them for the most coverage; box cameras always stay
+const planKeys = n => new Set(PLAN_AREA.slice(0, n).map(o => poseKey({ pos: new THREE.Vector3(...o.pos), yaw: o.yaw, tilt: o.tilt, hfov: o.hfov })));
+function areaCams() { return state.cams.filter(c => !c.box); }
+function updateAreaInfo() {
+  const area = areaCams(), n = area.length, keys = planKeys(n);
+  const planned = n <= PLAN_AREA.length && area.every(c => keys.has(poseKey(c)));
+  if (document.activeElement !== $('#areaN')) $('#areaN').value = n;
+  $('#areaCov').textContent = planned ? `${PLAN_COVERAGE[n]}% of the site covered` : 'your own layout';
+}
+let areaTimer = 0;
+function setAreaCount(n, now = false) {
+  n = clamp(Math.round(+n || 0), 0, PLAN_AREA.length);
+  $('#areaN').value = n; $('#areaCov').textContent = `${PLAN_COVERAGE[n]}% of the site covered`;
+  clearTimeout(areaTimer);
+  const apply = () => {
+    const boxes = state.cams.filter(c => c.box).map(c => { const j = c.toJSON(); delete j.id; return j; });
+    state.cams.slice().forEach(c => c.dispose()); state.cams = []; state.selected = null; state.nextId = 1;
+    planCams(n, boxes.length ? boxes : PLAN_BOXES).forEach(o => addCam(o, false));
+    applyBestSpot(); updateRack(); updateCount(); applyFilter();
+    if (state.cams[0]) selectCam(state.cams[0], false);
+    save(); toast(`${n} area cameras + ${state.cams.filter(c => c.box).length} box cameras · ${PLAN_COVERAGE[n]}% covered · rack moved to its best spot`);
+  };
+  if (now) apply(); else areaTimer = setTimeout(apply, 350);   // let quick clicks on − / + settle first
+}
+
 let camFilter = 'all';
 function applyFilter() {
   for (const c of state.cams) if (c.card) c.card.hidden = camFilter !== 'all' && (camFilter === 'box') !== c.box;
   $$('#camFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === camFilter));
 }
 function updateCount() {
+  updateAreaInfo();
   $('#camCount').textContent = state.cams.length;
   $('#emptyFeeds').hidden = state.cams.length > 0;
 }
@@ -785,7 +812,13 @@ function loadSaved() {
   try { const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); if (s && Array.isArray(s.cams)) return s; } catch (e) { }
   return null;
 }
-const DEFAULT_CAMS = PLAN_CAMS;   // optimizer plan, see plan.js
+// The plan: n area cameras (the first n of the ranked list in plan.js = most coverage for that count)
+// plus one camera per box. Area cameras are numbered first, west to east, then the boxes.
+function planCams(n, boxes = PLAN_BOXES) {
+  const area = PLAN_AREA.slice(0, n).sort((a, b) => a.pos[0] - b.pos[0] || a.pos[2] - b.pos[2]);
+  return [...area, ...boxes].map((o, i) => ({ ...o, id: i + 1 }));
+}
+const DEFAULT_CAMS = planCams(DEFAULT_AREA);
 
 // ------------------------------------------------------------------ placement / picking
 const raycaster = new THREE.Raycaster(); raycaster.firstHitOnly = true;
@@ -1179,7 +1212,7 @@ function renderFeeds(budget) {
 // and the 2D plan mode can still show what each camera sees.
 let VIEWS = null, planImg = null;
 const poseKey = c => [c.pos.x.toFixed(2), c.pos.y.toFixed(2), c.pos.z.toFixed(2), (+c.yaw).toFixed(1), (+c.tilt).toFixed(1), (+c.hfov).toFixed(0)].join('|');
-const viewFor = c => { const v = VIEWS?.views?.[c.id]; return v && v.key === poseKey(c) ? v : null; };
+const viewFor = c => { const url = VIEWS?.views?.[poseKey(c)]; return url ? { url } : null; };
 const imgCache = new Map();
 function loadImage(src) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; }); }
 function loadScript(src) { return new Promise(res => { const s = document.createElement('script'); s.src = src; s.onload = () => res(true); s.onerror = () => res(false); document.head.appendChild(s); }); }
@@ -1190,8 +1223,8 @@ function showStill(c) {
     if (PLAN_ONLY) { const g = c.screen.getContext('2d'); c.screen.width = 480; c.screen.height = 270; g.fillStyle = '#0d0b0a'; g.fillRect(0, 0, 480, 270); g.fillStyle = '#a39686'; g.font = '16px Segoe UI, sans-serif'; g.textAlign = 'center'; g.fillText('View changed · the picture updates in the 3D view', 240, 140); }
     return false;
   }
-  const draw = img => { if (viewFor(c) !== v || (c.live && !PLAN_ONLY)) return; c.screen.width = img.width; c.screen.height = img.height; c.screen.getContext('2d').drawImage(img, 0, 0); };
-  const hit = imgCache.get(c.id); if (hit && hit.src === v.url) draw(hit); else loadImage(v.url).then(img => { imgCache.set(c.id, img); draw(img); }).catch(() => {});
+  const draw = img => { if (viewFor(c)?.url !== v.url || (c.live && !PLAN_ONLY)) return; c.screen.width = img.width; c.screen.height = img.height; c.screen.getContext('2d').drawImage(img, 0, 0); };
+  const hit = imgCache.get(v.url); if (hit) draw(hit); else loadImage(v.url).then(img => { imgCache.set(v.url, img); draw(img); }).catch(() => {});
   return true;
 }
 function planCanvas(w) {
@@ -1202,7 +1235,7 @@ function planCanvas(w) {
 function exportViews() {
   avatar.visible = false;
   const views = {};
-  for (const c of state.cams) { const cv = document.createElement('canvas'); drawFeed(c, cv, 480); views[c.id] = { key: poseKey(c), url: cv.toDataURL('image/jpeg', 0.78) }; }
+  for (const c of state.cams) { const cv = document.createElement('canvas'); drawFeed(c, cv, 400); views[poseKey(c)] = cv.toDataURL('image/jpeg', 0.75); }
   avatar.visible = true; invalidate();
   return { plan: renderPlanImage(1600).toDataURL('image/jpeg', 0.85), views };
 }
@@ -1413,6 +1446,11 @@ async function boot() {
     $('#rackMove').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'rack' }));
     $('#rackGo').addEventListener('click', goToRack);
     $$('#camFilter button').forEach(b => b.addEventListener('click', () => { camFilter = b.dataset.f; applyFilter(); feedList.scrollTop = 0; }));
+    $('#areaN').max = PLAN_AREA.length;
+    $('#areaMinus').addEventListener('click', () => setAreaCount(+$('#areaN').value - 1));
+    $('#areaPlus').addEventListener('click', () => setAreaCount(+$('#areaN').value + 1));
+    $('#areaN').addEventListener('change', () => setAreaCount($('#areaN').value, true));
+    $('#areaN').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
     $('#btnMenu').addEventListener('click', e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; });
     $('#menu').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('#btnReset')) closeMenu(); });
     document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #btnMenu')) closeMenu(); });
@@ -1441,7 +1479,7 @@ async function boot() {
       walkPose(mainCam.position, mainCam.quaternion);
       requestAnimationFrame(t => { last = t; frame(t); });
     }
-    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, soft: SOFT, planOnly: PLAN_ONLY,
+    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, setAreaCount, maxArea: PLAN_AREA.length, soft: SOFT, planOnly: PLAN_ONLY,
       planPoint: id => { const c = state.cams.find(k => k.id === id), r = $('#plan2d').getBoundingClientRect(), [x, y] = w2m(c.pos.x, c.pos.z, planImg.width, planImg.height); return [r.left + planView.x + x * planView.s, r.top + planView.y + y * planView.s]; } };
   } catch (err) {
     console.error(err);
@@ -1521,3 +1559,4 @@ function bindPlanView() {
   }, { passive: false });
   window.addEventListener('keydown', e => { if (e.key === 'Escape') { if (state.placing) stopPlacing(); else if (!$('#help').hidden) $('#help').hidden = true; else closeMenu(); } });
 }
+
