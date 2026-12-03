@@ -32,6 +32,12 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate = false;
 renderer.autoClear = false;
 
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); toast('The browser reset the 3D graphics, reloading the view…');
+  setTimeout(() => location.reload(), 2500);
+});
+canvas.addEventListener('webglcontextrestored', () => location.reload());
+
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(0xd8dde0, 80, 600);
 
@@ -395,8 +401,6 @@ class CCTV {
     this.yaw = o.yaw ?? 0; this.tilt = o.tilt ?? 20; this.hfov = o.hfov ?? 90; this.range = o.range ?? 18;
     this.cam = new THREE.PerspectiveCamera(vfovFromH(this.hfov, FEED_ASPECT), FEED_ASPECT, 0.08, 400);
     this.cam.layers.enable(LAYER_ROOF); this.cam.layers.enable(LAYER_AVATAR);
-    this.rt = new THREE.WebGLRenderTarget(320, 180, { samples: 0, type: THREE.HalfFloatType });   // grows when its card is on screen
-    this.rt.texture.colorSpace = THREE.LinearSRGBColorSpace;
     this.dirty = 2;
     this.group = new THREE.Group(); gizmoRoot.add(this.group);
     this.buildVisual();
@@ -455,7 +459,7 @@ class CCTV {
   }
   dispose() {
     gizmoRoot.remove(this.group); scene.remove(this.frustum); this.frustum.geometry.dispose();
-    this.rt.dispose(); this.label.remove(); this.card?.remove();
+    this.label.remove(); this.card?.remove();
   }
   toJSON() { return { id: this.id, name: this.name, ...(this.box ? { box: true } : {}), type: this.type, mount: this.mount, pos: this.pos.toArray().map(v => +v.toFixed(3)), yaw: +this.yaw.toFixed(2), tilt: +this.tilt.toFixed(2), hfov: +this.hfov.toFixed(1), range: this.range }; }
   bearing() { return ((90 - this.yaw) % 360 + 360) % 360; }
@@ -1008,7 +1012,7 @@ function renderPlanImage(width) {
   cam.top = -MM.minZ; cam.bottom = -MM.maxZ; cam.left = MM.minX; cam.right = MM.maxX; cam.updateProjectionMatrix();
   const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
   const fog = scene.fog; scene.fog = null; sky.visible = false; groundFar.visible = false; const bg = scene.background; scene.background = new THREE.Color(0xcbb38c);
-  renderer.setRenderTarget(rt); renderer.setViewport(0, 0, w, h); renderer.setScissorTest(false); renderer.clear(); renderer.render(scene, cam);
+  renderer.setRenderTarget(rt); renderer.setScissorTest(false); renderer.clear(); renderer.render(scene, cam);
   const buf = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf);
   renderer.setRenderTarget(null); scene.fog = fog; sky.visible = true; groundFar.visible = true; scene.background = bg; rt.dispose();
   const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d'); const img = ctx.createImageData(w, h);
@@ -1097,52 +1101,39 @@ const quadMat = new THREE.ShaderMaterial({
   depthTest: false, depthWrite: false,
 });
 quadScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), quadMat));
+// One shared buffer draws every feed and only cards on screen are redrawn, so graphics memory stays the same
+// however many cameras there are. Each picture is graded into a scratch corner of the 3D view (painted over by
+// the main view right after) and copied into its card's own canvas in the same frame.
+const feedRT = new THREE.WebGLRenderTarget(640, 360, { samples: 0, type: THREE.HalfFloatType });
+feedRT.texture.colorSpace = THREE.LinearSRGBColorSpace;
 let rr = 0;
-function renderFeeds(budget) {
-  const n = state.cams.length; if (!n) return;
-  // selected / dirty cameras first, then round-robin
-  const order = [];
-  const sel = state.selected; if (sel && sel.dirty > 0) order.push(sel);
-  for (const c of state.cams) if (c.dirty > 0 && c !== sel) order.push(c);
-  if (sel && !order.includes(sel) && (frameNo & 1)) order.push(sel);
-  for (let i = 0; i < n && order.length < budget + 2; i++) { const c = state.cams[(rr + i) % n]; if (!order.includes(c)) order.push(c); }
-  rr = (rr + 1) % n;
-  const fog = scene.fog;
-  for (const c of order.slice(0, budget)) {
-    if (!feedVisible(c)) continue;
-    renderer.setRenderTarget(c.rt); renderer.setScissorTest(false); renderer.setViewport(0, 0, c.rt.width, c.rt.height);
-    renderer.toneMapping = THREE.NoToneMapping;
-    renderer.clear(); renderer.render(scene, c.cam);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    if (c.dirty > 0) c.dirty--;
-    c.fresh = true;
-  }
-  renderer.setRenderTarget(null); scene.fog = fog;
-}
 function feedVisible(c) {
-  if (!c.card) return false; const r = $('.feed', c.card).getBoundingClientRect(), p = feedList.getBoundingClientRect();
+  if (!c.card || c.card.hidden) return false; const r = c.screen.getBoundingClientRect(), p = feedList.getBoundingClientRect();
   return r.bottom > p.top && r.top < p.bottom && r.width > 0;
 }
-function compositeFeeds() {
-  // Grade each freshly rendered feed into a scratch corner of the 3D view (painted over by the
-  // main view right after), then copy it into that card's own canvas in the same frame.
-  const H = window.innerHeight, v = viewRect(), pr = renderer.getPixelRatio();
+function renderFeeds(budget) {
+  const vis = state.cams.filter(feedVisible); if (!vis.length) return;
+  // selected first (every other frame), then cameras that changed, then the rest in turn
+  const order = [], sel = state.selected;
+  if (sel && vis.includes(sel) && (sel.dirty > 0 || (frameNo & 1))) order.push(sel);
+  for (const c of vis) if (order.length < budget && c.dirty > 0 && !order.includes(c)) order.push(c);
+  for (let i = 0; i < vis.length && order.length < budget; i++) { const c = vis[(rr + i) % vis.length]; if (!order.includes(c)) order.push(c); }
+  rr = (rr + 1) % vis.length;
+  const H = window.innerHeight, v = viewRect(), pr = renderer.getPixelRatio(), bufH = renderer.domElement.height;
   quadMat.uniforms.t.value = performance.now() * 0.001 % 100;
-  for (const c of state.cams) {
-    if (!c.card || !c.fresh) continue;
-    c.fresh = false;
+  for (const c of order) {
     const r = c.screen.getBoundingClientRect();
-    if (r.width <= 0) continue;
-    const w = Math.max(2, Math.min(Math.round(r.width * pr), Math.floor(v.width * pr))), h = Math.round(w / FEED_ASPECT);
+    const w = Math.max(2, Math.min(Math.round(r.width * pr), 640, Math.floor(v.width * pr))), h = Math.round(w / FEED_ASPECT);
+    if (feedRT.width !== w || feedRT.height !== h) feedRT.setSize(w, h);
+    renderer.setRenderTarget(feedRT); renderer.setScissorTest(false);
+    renderer.toneMapping = THREE.NoToneMapping; renderer.clear(); renderer.render(scene, c.cam); renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.setRenderTarget(null);
     if (c.screen.width !== w || c.screen.height !== h) { c.screen.width = w; c.screen.height = h; }
     const cw = w / pr, ch = h / pr;
     renderer.setViewport(v.left, H - v.bottom, cw, ch); renderer.setScissor(v.left, H - v.bottom, cw, ch); renderer.setScissorTest(true);
-    quadMat.uniforms.map.value = c.rt.texture; renderer.render(quadScene, quadCam);
-    const bufH = renderer.domElement.height;
+    quadMat.uniforms.map.value = feedRT.texture; renderer.render(quadScene, quadCam);
     c.sctx.drawImage(renderer.domElement, Math.round(v.left * pr), bufH - Math.round((H - v.bottom) * pr) - h, w, h, 0, 0, w, h);
-    // keep render targets sized to their on-screen box
-    const want = Math.min(720, w);
-    if (Math.abs(c.rt.width - want) > 48) { c.rt.setSize(want, Math.round(want / FEED_ASPECT)); c.dirty = 2; }
+    if (c.dirty > 0) c.dirty--;
   }
   renderer.setScissorTest(false);
 }
@@ -1188,7 +1179,7 @@ function frame(now) {
   renderer.setRenderTarget(null); renderer.setScissorTest(false); renderer.setViewport(0, 0, W, H);
   renderer.setClearColor(PANEL_BG, 1); renderer.clear();
   // feeds into their render targets
-  frameNo++; renderFeeds(state.cams.length > 6 ? 3 : 2); compositeFeeds();
+  frameNo++; renderFeeds(3);
   // main view
   mainCam.aspect = v.width / v.height;
   if (state.mode === 'through' && throughCam) { mainCam.fov = vfovFromH(throughCam.hfov, mainCam.aspect); mainCam.layers.disable(LAYER_GIZMO); }
@@ -1246,7 +1237,7 @@ function importJSON(file) {
 }
 function snapshot(cam, w = 640) {
   const h = Math.round(w / FEED_ASPECT); const rt = new THREE.WebGLRenderTarget(w, h, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
-  renderer.setRenderTarget(rt); renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h); renderer.clear(); renderer.render(scene, cam.cam);
+  renderer.setRenderTarget(rt); renderer.setScissorTest(false); renderer.clear(); renderer.render(scene, cam.cam);
   const buf = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(rt, 0, 0, w, h, buf); renderer.setRenderTarget(null); rt.dispose();
   const c = document.createElement('canvas'); c.width = w; c.height = h; const ctx = c.getContext('2d'); const img = ctx.createImageData(w, h);
   for (let y = 0; y < h; y++) img.data.set(buf.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
