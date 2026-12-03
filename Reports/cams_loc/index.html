@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Al Ain Stud — CCTV Camera Planner · HCS</title>
+<link rel="icon" href="assets/hcs_logo.png">
+<style>
+:root{
+  --bg:#161311; --panel:#1e1b19; --card:#221f1d; --line:#3a332c; --line2:#4f453a;
+  --text:#e9e1dd; --mute:#a39686; --accent:#ecbf84; --accent2:#c59b63; --warn:#c59b63; --danger:#d9786a;
+  --top:56px; --pw:min(420px, 36vw);
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{overscroll-behavior:none;margin:0;height:100%;overflow:hidden;background:var(--panel);color:var(--text);
+  font:13px/1.4 "Segoe UI Variable","Segoe UI",Inter,system-ui,-apple-system,Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+#gl{position:fixed;inset:0;width:100vw;height:100vh;display:block;z-index:0}
+button{font:inherit;color:inherit}
+svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- top bar ---------- */
+#top{position:fixed;left:0;right:0;top:0;height:var(--top);z-index:5;display:flex;align-items:center;gap:14px;padding:0 14px;
+  background:#1e1b19;border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;flex:none}
+.logo{height:38px;width:auto;display:block;
+  background:none}
+.title{display:flex;flex-direction:column;min-width:0}
+.title b{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title span{font-size:11px;color:var(--mute);white-space:nowrap}
+.sep{width:1px;height:28px;background:var(--line)}
+.seg{display:flex;background:#161311;border:1px solid var(--line);border-radius:9px;padding:3px}
+.seg button{border:0;background:transparent;padding:6px 11px;border-radius:6px;cursor:pointer;color:var(--mute);display:flex;gap:6px;align-items:center}
+.seg button:hover{color:var(--text)}
+.seg button.active{background:#2d2927;color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.btn{border:1px solid var(--line2);background:#221f1d;padding:7px 11px;border-radius:8px;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;transition:background .15s,border-color .15s}
+.btn:hover{background:#2d2927;border-color:#6b5d4c}
+.btn.primary{background:#ecbf84;border-color:#c59b63;color:#2a1c05;font-weight:650}
+.btn.primary:hover{filter:brightness(1.08)}
+.btn.primary.active{background:#2d2927;border-color:#ecbf84;color:#ecbf84}
+.btn.toggle.active{border-color:var(--accent);color:var(--accent);background:rgba(236,191,132,.08)}
+.btn.confirm{border-color:var(--danger);color:#f3c3bb;background:rgba(217,120,106,.12)}
+.grow{flex:1}
+.mount{display:flex;align-items:center;gap:8px;color:var(--mute);font-size:12px;white-space:nowrap}
+.mount input{width:80px;accent-color:var(--accent)}
+.mount output{color:var(--text);min-width:38px}
+
+/* ---------- 3D view region ---------- */
+#view{position:fixed;left:0;top:var(--top);bottom:0;right:var(--pw);z-index:1;outline:none;cursor:grab;touch-action:none}
+#view.grab{cursor:grabbing}
+body.placing #view{cursor:crosshair}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.cam-label{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;padding:3px 7px;border-radius:6px;font-size:11px;font-weight:600;white-space:nowrap;
+  background:rgba(22,19,17,.78);border:1px solid rgba(236,191,132,.45);color:#f5d9aa;}
+.cam-label::after{content:"";position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;transform:rotate(45deg);background:inherit;border-right:inherit;border-bottom:inherit}
+.cam-label.sel{background:#c59b63;color:#2a1c05;border-color:#ffddb4}
+.hud{position:absolute;pointer-events:none;font-size:12px;color:#e2e8f0;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#hudPos{left:14px;top:12px;background:rgba(22,19,17,.6);padding:5px 9px;border-radius:7px;border:1px solid rgba(255,255,255,.08);text-shadow:none}
+#cross{left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 0 0 1.5px rgba(0,0,0,.35)}
+body[data-mode=overview] #cross, body[data-mode=through] #cross{display:none}
+#hint{position:absolute;left:50%;top:14px;transform:translateX(-50%);background:#ecbf84;color:#2a1c05;font-weight:600;padding:8px 14px;border-radius:9px;box-shadow:none;pointer-events:none;max-width:80%;text-align:center}
+#throughBar{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;background:rgba(22,19,17,.85);border:1px solid var(--line2);padding:6px 8px 6px 12px;border-radius:10px}
+#throughBar .dot{width:8px;height:8px;border-radius:50%;background:#d9786a;animation:blink 1.2s infinite}
+#throughBar b{font-weight:650}
+#throughBar small{color:var(--mute)}
+body[data-mode=through] #view::after{content:"";position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 0 3px rgba(217,120,106,.55)}
+
+#minimapWrap{position:absolute;left:14px;bottom:14px;background:rgba(22,19,17,.82);border:1px solid var(--line2);border-radius:10px;padding:6px;box-shadow:none;transition:width .2s}
+#minimapWrap .mmbig{position:absolute;top:10px;right:10px;z-index:1;width:24px;height:24px;border:0;border-radius:6px;background:rgba(22,19,17,.7);color:var(--text);cursor:pointer;line-height:1;padding:0}
+#minimap{display:block;width:300px;height:145px;border-radius:6px;cursor:pointer;image-rendering:auto}
+#minimapWrap.big #minimap{width:560px;height:271px}
+#pad{position:absolute;right:14px;bottom:14px;display:grid;grid-template-columns:repeat(3,38px);grid-template-rows:repeat(2,38px);gap:5px;opacity:.85}
+#pad button{border:1px solid var(--line2);background:rgba(22,19,17,.78);border-radius:9px;cursor:pointer;display:grid;place-items:center;color:#d2c4b5;touch-action:none}
+#pad button.on,#pad button:active{background:var(--accent2);color:#fff;border-color:var(--accent)}
+#pad .up{grid-column:2;grid-row:1}#pad .l{grid-column:1;grid-row:2}#pad .dn{grid-column:2;grid-row:2}#pad .r{grid-column:3;grid-row:2}
+body[data-mode=overview] #pad, body[data-mode=through] #pad{display:none}
+
+/* ---------- right panel (each card draws its own camera picture) ---------- */
+#panel{background:var(--bg);overflow:hidden;position:fixed;right:0;top:var(--top);bottom:0;width:var(--pw);z-index:2;display:flex;flex-direction:column;border-left:1px solid var(--line)}
+.phead{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+.phead h2{margin:0;font-size:13px;font-weight:650;letter-spacing:.2px;display:flex;align-items:center;gap:8px}
+.badge{background:#2d2927;border:1px solid var(--line2);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--accent)}
+.live{display:flex;align-items:center;gap:6px;color:var(--mute);font-size:11px}
+.live i{width:7px;height:7px;border-radius:50%;background:#ecbf84}
+#feeds{flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:none;padding:12px;display:flex;flex-direction:column;gap:12px;scrollbar-width:thin;scrollbar-color:#4f453a transparent}
+#emptyFeeds{margin:24px 16px;padding:18px;border:1px dashed var(--line2);border-radius:10px;color:var(--mute);text-align:center;background:var(--panel)}
+.card{flex:none;border:1px solid var(--line);border-radius:10px;overflow:hidden;transition:border-color .15s, box-shadow .15s}
+.card.sel{border-color:var(--accent);box-shadow:none}
+.feed{position:relative;aspect-ratio:16/9;cursor:grab;outline:none;background:#0d0b0a;overflow:hidden}
+.feed .screen{position:absolute;inset:0;width:100%;height:100%;display:block}
+.feed.grab{cursor:grabbing}
+.osd{position:absolute;font:600 11px/1.2 Consolas,"Cascadia Mono",ui-monospace,monospace;color:#f8fafc;text-shadow:0 1px 2px rgba(0,0,0,.9);pointer-events:none;letter-spacing:.2px}
+.osd.tl{left:8px;top:7px}.osd.tr{right:8px;top:7px;display:flex;align-items:center;gap:5px}.osd.bl{left:8px;bottom:7px}.osd.br{right:8px;bottom:7px;opacity:.9}
+.osd .cid{background:rgba(197,155,99,.85);padding:1px 5px;border-radius:3px;margin-right:4px}
+.rec{width:7px;height:7px;border-radius:50%;background:#d9786a;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+.vignette{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 0 40px rgba(0,0,0,.3)}
+.bar{display:flex;align-items:center;gap:4px;padding:6px;background:var(--card);border-top:1px solid var(--line)}
+.bar .name{flex:1;min-width:0;background:transparent;border:1px solid transparent;border-radius:6px;padding:5px 7px;color:var(--text);font-weight:600}
+.bar .name:hover{border-color:var(--line2)}.bar .name:focus{outline:none;border-color:var(--accent);background:#161311}
+.ib{border:1px solid transparent;background:transparent;border-radius:7px;width:30px;height:30px;display:grid;place-items:center;cursor:pointer;color:var(--mute)}
+.ib:hover{background:#2d2927;color:var(--text);border-color:var(--line2)}
+.ib.danger:hover{color:#f3c3bb}.ib.confirm{background:rgba(217,120,106,.18);color:#f3c3bb;border-color:var(--danger)}
+.edit{display:none;padding:8px 10px 10px;background:var(--card);border-top:1px solid var(--line);gap:7px 10px;grid-template-columns:1fr 1fr}
+.card.sel .edit{display:grid}
+.edit label{display:flex;flex-direction:column;gap:3px;color:var(--mute);font-size:11px}
+.edit select{background:#161311;border:1px solid var(--line2);color:var(--text);border-radius:6px;padding:5px 6px}
+.sl{grid-column:1/-1;display:grid;grid-template-columns:96px 1fr 104px;align-items:center;gap:8px;font-size:11.5px;color:var(--mute)}
+.sl input{width:100%;accent-color:var(--accent)}
+.sl output{color:var(--text);text-align:right;font-variant-numeric:tabular-nums}
+.meta{grid-column:1/-1;color:var(--mute);font-size:11px;border-top:1px dashed var(--line);padding-top:7px;font-variant-numeric:tabular-nums}
+.pfoot{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--panel)}
+.pfoot .btn{flex:1;justify-content:center}
+
+/* ---------- toast / help / loader ---------- */
+#toast{position:fixed;left:calc((100vw - var(--pw))/2);bottom:26px;transform:translate(-50%,20px);opacity:0;z-index:20;pointer-events:none;
+  background:rgba(30,27,25,.95);border:1px solid var(--line2);padding:9px 14px;border-radius:9px;box-shadow:none;transition:all .25s;max-width:70vw;text-align:center}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+#help{position:fixed;inset:0;z-index:30;background:rgba(10,8,6,.6);display:grid;place-items:center;}
+#help[hidden]{display:none}
+#help .box{width:min(720px,92vw);background:var(--panel);border:1px solid var(--line2);border-radius:14px;padding:22px 24px;box-shadow:none;position:relative}
+#help h3{margin:0 0 4px;font-size:16px}#help p{color:var(--mute);margin:0 0 14px}
+#help .cols{display:grid;grid-template-columns:1fr 1fr;gap:6px 26px}
+#help .row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid var(--line)}
+kbd{font:600 11px ui-monospace,Consolas,monospace;background:#2d2927;border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:1px 6px;color:#f5d9aa}
+#help .close{position:absolute;right:12px;top:12px}
+#loader{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#161311;transition:opacity .5s}
+#loader.done{opacity:0;pointer-events:none}
+#loader .lbox{width:340px;text-align:center}
+#loader .logo{height:92px;margin:0 auto 16px}
+#loader h1{font-size:17px;margin:0 0 4px}#loader p{color:var(--mute);margin:0 0 18px}
+#loader .track{height:4px;background:#2d2927;border-radius:9px;overflow:hidden}
+#loadBar{height:100%;width:0;background:#ecbf84;transition:width .3s}
+#loadMsg{margin-top:10px;font-size:12px;color:var(--mute)}
+#loader.error #loadMsg{color:#f3c3bb}
+@media (max-width:1180px){.title span{display:none}}
+/* minimal additions */
+#top{gap:10px}
+.seg button{padding:6px 14px}
+.btn.icon{padding:7px 8px}
+.btn svg{width:15px;height:15px}
+.menuWrap{position:relative}
+#menu{position:absolute;right:0;top:calc(100% + 6px);min-width:230px;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:6px;z-index:40;display:flex;flex-direction:column}
+#menu button{border:0;background:transparent;text-align:left;padding:8px 10px;border-radius:7px;cursor:pointer;color:var(--text)}
+#menu button:hover{background:#2d2927}
+#menu button.danger{color:#e6a093}
+#menu button.danger.confirm{background:rgba(217,120,106,.18);color:#f3c3bb}
+#menu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+.osd .cid{background:rgba(22,19,17,.7);color:#ecbf84}
+.osd.tr .rec{width:7px;height:7px}
+.bar .name{font-weight:600}
+@media (max-width:900px){.title{display:none}}
+</style>
+</head>
+<body data-mode="walk">
+<canvas id="gl"></canvas>
+
+<header id="top">
+  <div class="brand"><img class="logo" src="assets/hcs_logo.png" alt="HCS"><div class="title"><b>Al Ain Stud</b><span>CCTV camera planner</span></div></div>
+  <div class="seg" role="tablist" aria-label="View">
+    <button data-mode="walk" class="active" title="Walk around the stable">Walk</button>
+    <button data-mode="overview" title="See the whole site from above">Overview</button>
+  </div>
+  <div class="grow"></div>
+  <button id="btnCov" class="btn toggle" title="Show what every camera covers">Coverage</button>
+  <button id="btnRoofs" class="btn toggle active" title="Show / hide roofs">Roofs</button>
+  <button id="btnAdd" class="btn primary" title="Add a camera, then click where to put it"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add camera</button>
+  <div class="menuWrap">
+    <button id="btnMenu" class="btn icon" title="More" aria-haspopup="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
+    <div id="menu" hidden>
+      <button id="btnReport">Printable report</button>
+      <button id="btnCSV">Download camera list (.csv)</button>
+      <hr>
+      <button id="btnExport">Save layout to file</button>
+      <button id="btnImport">Open layout file</button>
+      <hr>
+      <button id="btnHelp">How to use</button>
+      <button id="btnReset" class="danger">Start over</button>
+    </div>
+  </div>
+  <input id="fileIn" type="file" accept=".json,application/json" hidden>
+</header>
+
+<main id="view" tabindex="0" aria-label="3D stable view">
+  <div id="labels"></div>
+  <div id="cross" class="hud"></div>
+  <div id="hint" hidden></div>
+  <div id="throughBar" hidden><span class="dot"></span><b id="throughName"></b><small>drag to turn · scroll to zoom</small><button id="throughExit" class="btn">Exit <kbd>Esc</kbd></button></div>
+  <div id="minimapWrap"><button class="mmbig" onclick="this.closest('#minimapWrap').classList.toggle('big')" title="Enlarge">⤢</button><canvas id="minimap" width="600" height="290" title="Click to go there"></canvas></div>
+  <div id="pad" aria-label="Movement pad">
+    <button class="up" data-pad="fw:1" title="Forward"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+    <button class="l" data-pad="turn:1" title="Turn left"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+    <button class="dn" data-pad="fw:-1" title="Back"><svg viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></svg></button>
+    <button class="r" data-pad="turn:-1" title="Turn right"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></button>
+  </div>
+</main>
+
+<aside id="panel">
+  <div class="phead"><h2>Cameras <span class="badge" id="camCount">0</span></h2></div>
+  <div id="feeds"><div id="emptyFeeds" hidden>No cameras yet.<br>Press <b>Add camera</b>, then click a wall in the 3D view.</div></div>
+</aside>
+
+<div id="toast"></div>
+
+<div id="help" hidden><div class="box">
+  <button class="btn close">Close</button>
+  <h3>How to use</h3>
+  <div class="cols">
+    <div class="row"><span>Walk</span><span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> or the arrows on screen</span></div>
+    <div class="row"><span>Look around</span><span>drag in the 3D view</span></div>
+    <div class="row"><span>Add a camera</span><span><b>Add camera</b>, then click a wall</span></div>
+    <div class="row"><span>Turn a camera</span><span>drag its screen</span></div>
+    <div class="row"><span>Zoom a camera</span><span>the <b>Zoom</b> slider</span></div>
+    <div class="row"><span>Look through it</span><span>double-click its screen</span></div>
+    <div class="row"><span>Whole site</span><span><b>Overview</b> · scroll to zoom</span></div>
+    <div class="row"><span>Cancel / go back</span><span><kbd>Esc</kbd></span></div>
+  </div>
+  <p style="margin:14px 0 0">Your cameras are saved automatically in this browser. You appear on the camera screens as you walk.</p>
+</div></div>
+
+<div id="loader"><div class="lbox"><img class="logo" src="assets/hcs_logo.png" alt="HCS"><h1>Al Ain Stud</h1><p>CCTV camera location planner</p><div class="track"><div id="loadBar"></div></div><div id="loadMsg">Loading…</div></div></div>
+
+<script src="assets/stable_data.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
