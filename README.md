@@ -30,6 +30,7 @@ Commit the rebuilt `assets/app.js` together with the source.
   It samples the site every 1 m at 1 m height and checks line of sight against walls and roofs. Cameras are 4 MP at 62 px/m
   (EN 62676-4 "observe"). Living quarters, WCs, kitchens and offices are left out for privacy.
   Each box camera is the wall spot, aim and lens that sees every food and water surface in its box and the most of the box.
+- The rack holds PoE switches (one per 24 cameras), a router and a recording PC that records like an NVR (no separate NVR or UPS).
 - **Best spot** places the single network rack in the room that gives the shortest total cable. Runs over 90 m are shown in red;
   on site they need a PoE extender.
 - The ground each camera sees is shaded green: the selected camera, or every camera with **Coverage**. For planned cameras it comes

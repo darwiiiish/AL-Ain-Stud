@@ -501,26 +501,18 @@ const RACK_TOP = 1.2;       // cable entry at the top of the cabinet
 const SLACK = 3;            // service loops and terminations, per run (m)
 const MAX_RUN = 90;         // Ethernet permanent link limit, leaving 10 m for patch leads
 const UNIT = 0.0445;        // 1U
-// one rack: NVR, PC, router, UPS and PoE switches; runs longer than MAX_RUN are flagged (PoE extender needed)
-const rack = { pos: new THREE.Vector3(-12.1, 0, 22.6), yaw: 180, room: 'Electrical room', edge: null };
+// one rack: PoE switches, router and a recording PC (records like an NVR); runs over MAX_RUN are flagged
+const rack = { pos: new THREE.Vector3(-12.1, 0, 22.6), yaw: 180, room: 'Electrical room' };
 let rackDirty = true, rackModelKey = '';
 const rackGroup = new THREE.Group(); scene.add(rackGroup);
-const edgeGroup = new THREE.Group(); scene.add(edgeGroup);
 const cableLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 }));
 cableLines.layers.set(LAYER_GIZMO); cableLines.frustumCulled = false; cableLines.visible = false; scene.add(cableLines);
 
 const runTo = (c, x, z) => Math.abs(c.pos.x - x) + Math.abs(c.pos.z - z) + Math.abs(c.pos.y - TRAY_H) + (TRAY_H - RACK_TOP) + SLACK;
-const toEdge = c => !!rack.edge && runTo(c, rack.edge.pos.x, rack.edge.pos.z) < runTo(c, rack.pos.x, rack.pos.z);
-function cableRun(c) { const a = runTo(c, rack.pos.x, rack.pos.z); return rack.edge ? Math.min(a, runTo(c, rack.edge.pos.x, rack.edge.pos.z)) : a; }
-function uplinkRun() { return rack.edge ? Math.abs(rack.pos.x - rack.edge.pos.x) + Math.abs(rack.pos.z - rack.edge.pos.z) + 2 * (TRAY_H - RACK_TOP) + 2 * SLACK : 0; }
+function cableRun(c) { return runTo(c, rack.pos.x, rack.pos.z); }
 function equipment() {
-  const nE = rack.edge ? state.cams.filter(toEdge).length : 0, nM = state.cams.length - nE;
-  const ports = Math.max(1, Math.ceil(nM / 24)), edgePorts = Math.ceil(nE / 24);
-  const nvr = [8, 16, 32, 64, 128, 256].find(k => k >= state.cams.length) || 256;
-  const watts = nM * 7 / 0.9 + ports * 15 + 40 + 120 + 15;             // cameras on PoE, switches, NVR, PC, router
-  const edgeWatts = nE * 7 / 0.9 + edgePorts * 15;
-  const va = w => [600, 1000, 1500, 2000, 3000, 5000, 6000].find(v => v >= w / 0.9 * 1.3) || 6000;
-  return { nM, nE, ports, edgePorts, nvr, watts: Math.round(watts), edgeWatts: Math.round(edgeWatts), ups: va(watts), edgeUps: nE ? va(edgeWatts) : 0 };
+  const n = state.cams.length, ports = Math.max(1, Math.ceil(n / 24));
+  return { ports, watts: Math.round(n * 7 / 0.9 + ports * 15 + 150 + 15) };   // cameras on PoE, switches, recording PC, router
 }
 const median = a => { const s = [...a].sort((x, y) => x - y); return s.length ? s[s.length >> 1] : 0; };
 const inRoom = (r, x, z) => [clamp(x, r.x0 + 0.45, r.x1 - 0.45), clamp(z, r.z0 + 0.45, r.z1 - 0.45)];
@@ -531,12 +523,10 @@ function againstWall(r, x, z) {
     { d: z - r.z0, x, z: r.z0 + 0.42, yaw: -90 }, { d: r.z1 - z, x, z: r.z1 - 0.42, yaw: 90 }].sort((a, b) => a.d - b.d)[0];
   return { x: e.x, z: e.z, yaw: e.yaw, room: r.name };
 }
-// Shortest total cable. For one cabinet the per-axis median minimises sum(|dx|+|dz|); it is clamped into each room.
-// If no room keeps every run within MAX_RUN, try every main/edge room pair (2-median, uplink included).
 // One rack, in the room that gives the shortest total cable. For one cabinet the per-axis median minimises
 // sum(|dx|+|dz|); it is clamped into each room and the cheapest room wins.
 function bestRackSpot() {
-  const cams = state.cams; if (!cams.length) return { main: againstWall(RACK_ROOMS[0], -12.1, 20), edge: null };
+  const cams = state.cams; if (!cams.length) return againstWall(RACK_ROOMS[0], -12.1, 20);
   const mx = median(cams.map(c => c.pos.x)), mz = median(cams.map(c => c.pos.z));
   let best = null;
   for (const r of RACK_ROOMS) {
@@ -544,20 +534,19 @@ function bestRackSpot() {
     for (const c of cams) tot += runTo(c, x, z);
     if (!best || tot < best.tot) best = { r, x, z, tot };
   }
-  return { main: againstWall(best.r, best.x, best.z), edge: null };
+  return againstWall(best.r, best.x, best.z);
 }
 function placeRack(x, z, yaw, room) { rack.pos.set(x, 0, z); rack.yaw = yaw; rack.room = room || roomAt(x, z)?.name || 'Custom spot'; rackDirty = true; }
-function placeEdge(e) { rack.edge = e ? { pos: new THREE.Vector3(e.x, 0, e.z), yaw: e.yaw, room: e.room || roomAt(e.x, e.z)?.name || 'Custom spot' } : null; rackDirty = true; }
-function applyBestSpot() { const b = bestRackSpot(); placeRack(b.main.x, b.main.z, b.main.yaw, b.main.room); placeEdge(b.edge); }
+function applyBestSpot() { const b = bestRackSpot(); placeRack(b.x, b.z, b.yaw, b.room); }
 // a canvas-textured front for one rack unit
 function unitTexture(label, kind, u) {
   const c = document.createElement('canvas'); c.width = 512; c.height = Math.max(32, 32 * u); const g = c.getContext('2d');
-  g.fillStyle = kind === 'ups' ? '#26231f' : '#1b1917'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#1b1917'; g.fillRect(0, 0, c.width, c.height);
   g.fillStyle = '#3a342d'; g.fillRect(0, 0, 18, c.height); g.fillRect(c.width - 18, 0, 18, c.height);
   g.fillStyle = '#ecbf84'; g.font = `600 ${Math.min(18, 12 + u * 3)}px Segoe UI, Arial, sans-serif`; g.textBaseline = 'middle';
   g.fillText(label, 30, c.height / 2);
-  if (kind === 'switch' || kind === 'patch') {
-    for (let i = 0; i < 24; i++) { const x = 210 + i * 11.5; g.fillStyle = '#0c0b0a'; g.fillRect(x, c.height / 2 - 6, 9, 12); if (kind === 'switch') { g.fillStyle = i % 3 ? '#3fbf6a' : '#e0a33a'; g.fillRect(x + 2, c.height / 2 - 11, 3, 3); } }
+  if (kind === 'switch') {
+    for (let i = 0; i < 24; i++) { const x = 210 + i * 11.5; g.fillStyle = '#0c0b0a'; g.fillRect(x, c.height / 2 - 6, 9, 12); g.fillStyle = i % 3 ? '#3fbf6a' : '#e0a33a'; g.fillRect(x + 2, c.height / 2 - 11, 3, 3); }
   } else {
     for (let i = 0; i < 3; i++) { g.fillStyle = i === 0 ? '#3fbf6a' : '#5a5148'; g.beginPath(); g.arc(c.width - 40 - i * 14, c.height / 2, 3.5, 0, 7); g.fill(); }
   }
@@ -583,33 +572,21 @@ function buildCabinet(group, units, D) {
   }
   group.userData = { totalU, units, depth: D };
 }
-function buildRackModels(eq) {
+function buildRackModel(eq) {
   const units = [];
-  for (let i = 0; i < eq.ports; i++) units.push({ label: `Patch panel ${i + 1} · 24 port`, kind: 'patch', u: 1 });
   for (let i = 0; i < eq.ports; i++) units.push({ label: `PoE switch ${i + 1} · 24 port`, kind: 'switch', u: 1 });
   units.push({ label: 'Router', kind: 'router', u: 1 });
-  units.push({ label: `NVR · ${eq.nvr} channel`, kind: 'nvr', u: 2 });
-  units.push({ label: 'Monitoring PC', kind: 'pc', u: 2 });
-  units.push({ label: `UPS · ${(eq.ups / 1000).toFixed(1)} kVA`, kind: 'ups', u: 3 });
+  units.push({ label: 'Recording PC', kind: 'pc', u: 4 });
   buildCabinet(rackGroup, units, 0.8);
-  if (eq.nE) {
-    const eu = [];
-    for (let i = 0; i < eq.edgePorts; i++) eu.push({ label: `Patch panel ${i + 1} · 24 port`, kind: 'patch', u: 1 });
-    for (let i = 0; i < eq.edgePorts; i++) eu.push({ label: `PoE switch ${i + 1} · fibre uplink`, kind: 'switch', u: 1 });
-    eu.push({ label: `UPS · ${(eq.edgeUps / 1000).toFixed(1)} kVA`, kind: 'ups', u: 2 });
-    buildCabinet(edgeGroup, eu, 0.6);
-  } else edgeGroup.clear();
 }
 function updateRack() {
   rackDirty = false; invalidate();
   const eq = equipment();
-  const key = [eq.ports, eq.edgePorts, eq.nvr, eq.ups, eq.edgeUps].join('|');
-  if (key !== rackModelKey) { rackModelKey = key; buildRackModels(eq); }
+  const key = String(eq.ports);
+  if (key !== rackModelKey) { rackModelKey = key; buildRackModel(eq); }
   rackGroup.position.copy(rack.pos); rackGroup.rotation.y = (rack.yaw + 90) * DEG;   // local +z (cabinet front) -> facing yaw
-  edgeGroup.visible = !!rack.edge;
-  if (rack.edge) { edgeGroup.position.copy(rack.edge.pos); edgeGroup.rotation.y = (rack.edge.yaw + 90) * DEG; }
-  // cables: camera -> tray height -> along x -> along z -> down into its cabinet
-  const pos = [], col = [], ok = new THREE.Color(0xecbf84), bad = new THREE.Color(0xd9786a), up = new THREE.Color(0xf5efe6);
+  // cables: camera -> tray height -> along x -> along z -> down into the rack
+  const pos = [], col = [], ok = new THREE.Color(0xecbf84), bad = new THREE.Color(0xd9786a);
   const route = (a, bx, bz, k) => {
     const pts = [a.clone(), new THREE.Vector3(a.x, TRAY_H, a.z), new THREE.Vector3(bx, TRAY_H, a.z), new THREE.Vector3(bx, TRAY_H, bz), new THREE.Vector3(bx, RACK_TOP, bz)];
     for (let i = 0; i < pts.length - 1; i++) { pos.push(...pts[i].toArray(), ...pts[i + 1].toArray()); col.push(k.r, k.g, k.b, k.r, k.g, k.b); }
@@ -617,18 +594,13 @@ function updateRack() {
   let total = 0, longest = 0, over = 0;
   for (const c of state.cams) {
     const L = cableRun(c); c.cable = L; total += L; longest = Math.max(longest, L); if (L > MAX_RUN) over++;
-    const t = toEdge(c) ? rack.edge.pos : rack.pos;
-    route(c.pos, t.x, t.z, L > MAX_RUN ? bad : ok);
+    route(c.pos, rack.pos.x, rack.pos.z, L > MAX_RUN ? bad : ok);
   }
-  if (rack.edge) route(new THREE.Vector3(rack.edge.pos.x, RACK_TOP, rack.edge.pos.z), rack.pos.x, rack.pos.z, up);
   const g = cableLines.geometry; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeBoundingSphere();
-  Object.assign(rack, { total, longest, over, uplink: uplinkRun(), eq });
+  Object.assign(rack, { total, longest, over, eq });
   // panel
   $('#rackRoom').textContent = rack.room;
   $('#rackCable').innerHTML = state.cams.length ? `Cable ≈ <b>${Math.round(total).toLocaleString()} m</b> · longest ${Math.round(longest)} m` + (over ? ` · <span class="warn" title="Runs over ${MAX_RUN} m need a PoE extender">${over} over ${MAX_RUN} m</span>` : '') : 'No cameras yet';
-  $('#rackItems').textContent = `NVR ${eq.nvr} ch · ${eq.ports} × PoE switch · UPS ${(eq.ups / 1000).toFixed(1)} kVA · router · PC`;
-  $('#rackEdge').hidden = !rack.edge;
-  if (rack.edge) $('#rackEdge').innerHTML = `+ edge switch in <b>${rack.edge.room}</b> for ${eq.nE} cameras · fibre link ${Math.round(rack.uplink)} m`;
 }
 function goToRack() {
   if (state.mode !== 'walk') setMode('walk');
@@ -636,10 +608,9 @@ function goToRack() {
   player.pos.set(rack.pos.x + f.x * 2.2, 0, rack.pos.z + f.z * 2.2);
   player.yaw = Math.atan2(f.z, -f.x); player.pitch = -12 * DEG; player.vel.set(0, 0, 0);
 }
-const cabJSON = c => ({ pos: [+c.pos.x.toFixed(2), 0, +c.pos.z.toFixed(2)], yaw: c.yaw, room: c.room });
-function rackJSON() { return { ...cabJSON(rack), edge: rack.edge ? cabJSON(rack.edge) : null }; }
+function rackJSON() { return { pos: [+rack.pos.x.toFixed(2), 0, +rack.pos.z.toFixed(2)], yaw: rack.yaw, room: rack.room }; }
 function applyRackJSON(r) {
-  if (r && Array.isArray(r.pos)) { placeRack(r.pos[0], r.pos[2], r.yaw ?? 0, r.room); placeEdge(null); }
+  if (r && Array.isArray(r.pos)) placeRack(r.pos[0], r.pos[2], r.yaw ?? 0, r.room);
   else applyBestSpot();
 }
 
@@ -650,8 +621,6 @@ function makeCard(cam) {
   el.innerHTML = `
     <div class="feed" tabindex="0" title="Drag to turn the camera · double-click to look through it">
       <canvas class="screen"></canvas>
-      <div class="osd tl"><span class="cid"></span></div>
-      <div class="osd tr"><span class="rec"></span></div>
       <div class="vignette"></div>
     </div>
     <div class="bar">
@@ -716,7 +685,7 @@ function makeCard(cam) {
 function wrap180(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
 function refreshCard(cam) {
   const el = cam.card; if (!el) return;
-  $('.cid', el).textContent = `CAM-${String(cam.id).padStart(2, '0')}`; $('.rid', el).textContent = String(cam.id).padStart(2, '0');
+  $('.rid', el).textContent = String(cam.id).padStart(2, '0');
   const ni = $('.name', el); if (document.activeElement !== ni) ni.value = cam.name;
   $('[data-k=type]', el).value = cam.type; $('[data-k=mount]', el).value = cam.mount;
   const set = (k, v, txt) => { const r = $(`[data-k=${k}]`, el); if (document.activeElement !== r) r.value = v; r.nextElementSibling.textContent = txt; };
@@ -1078,8 +1047,7 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
   if (opts.cables) {
     ctx.save(); ctx.lineWidth = opts.lw || 1;
     for (const c of state.cams) {
-      const t = toEdge(c) ? rack.edge.pos : rack.pos;
-      const a = w2m(c.pos.x, c.pos.z, W, H), b = w2m(t.x, c.pos.z, W, H), r = w2m(t.x, t.z, W, H);
+      const a = w2m(c.pos.x, c.pos.z, W, H), b = w2m(rack.pos.x, c.pos.z, W, H), r = w2m(rack.pos.x, rack.pos.z, W, H);
       ctx.strokeStyle = (c.cable || 0) > MAX_RUN ? 'rgba(217,120,106,0.9)' : 'rgba(150,110,60,0.75)';
       ctx.beginPath(); ctx.moveTo(...a); ctx.lineTo(...b); ctx.lineTo(...r); ctx.stroke();
     }
@@ -1155,13 +1123,6 @@ function updateCover() {
 }
 
 function drawRackOnPlan(ctx, W, H, s = 1) {
-  if (rack.edge) {
-    const [ex, ey] = w2m(rack.edge.pos.x, rack.edge.pos.z, W, H), [mx, my] = w2m(rack.pos.x, rack.pos.z, W, H), [cx] = w2m(rack.pos.x, rack.edge.pos.z, W, H);
-    ctx.save(); ctx.setLineDash([4 * s, 3 * s]); ctx.strokeStyle = 'rgba(245,239,230,0.95)'; ctx.lineWidth = 1.5 * s;
-    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(cx, ey); ctx.lineTo(mx, my); ctx.stroke(); ctx.restore();
-    ctx.fillStyle = '#161311'; ctx.strokeStyle = '#ecbf84'; ctx.lineWidth = 2 * s;
-    ctx.fillRect(ex - 3.5 * s, ey - 3.5 * s, 7 * s, 7 * s); ctx.strokeRect(ex - 3.5 * s, ey - 3.5 * s, 7 * s, 7 * s);
-  }
   const [x, y] = w2m(rack.pos.x, rack.pos.z, W, H);
   ctx.fillStyle = '#ecbf84'; ctx.strokeStyle = '#161311'; ctx.lineWidth = 1.5 * s;
   ctx.fillRect(x - 4.5 * s, y - 4.5 * s, 9 * s, 9 * s); ctx.strokeRect(x - 4.5 * s, y - 4.5 * s, 9 * s, 9 * s);
@@ -1432,10 +1393,8 @@ function openReport() {
   <h1>Al Ain Stud — CCTV camera location plan</h1><div class="sub">Prepared ${esc(new Date().toLocaleString())} · ${state.cams.length} cameras · coordinates in metres (E = east, N = north from site centre; bearing measured clockwise from north)</div>
   <h2>Site plan</h2><img class="plan" src="${planURL}">
   <h2>Network rack</h2><p><b>${esc(rack.room)}</b> · E ${rack.pos.x.toFixed(1)} m, N ${(-rack.pos.z).toFixed(1)} m (gold square on the plan)</p>
-  <table><tbody>${rackGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${rackGroup.userData.totalU}U floor cabinet, 600 × 800 mm</b></td></tr></tbody></table>
-  ${rack.edge ? `<p><b>Edge switch cabinet: ${esc(rack.edge.room)}</b> · E ${rack.edge.pos.x.toFixed(1)} m, N ${(-rack.edge.pos.z).toFixed(1)} m (dark square) · serves ${rack.eq.nE} cameras that are too far for the main rack · linked by single-mode fibre, about ${Math.round(rack.uplink)} m (dashed line).</p>
-  <table><tbody>${edgeGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${edgeGroup.userData.totalU}U wall cabinet, 600 × 600 mm</b></td></tr></tbody></table>` : ''}
-  <p>Cable: about <b>${Math.round(rack.total).toLocaleString()} m</b> of Cat6 in total, longest run ${Math.round(rack.longest)} m${rack.over ? `. <b>${rack.over} runs are over ${MAX_RUN} m and need a PoE extender</b> (red on the plan)` : ` (all within ${MAX_RUN} m)`}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated load: main rack ${rack.eq.watts} W${rack.edge ? `, edge cabinet ${rack.eq.edgeWatts} W` : ''}.</p>
+  <table><tbody>${rackGroup.userData.units.map(u => `<tr><td>${esc(u.label)}</td><td>${u.u}U</td></tr>`).join('')}<tr><td><b>Cabinet</b></td><td><b>${rackGroup.userData.totalU}U floor cabinet, 600 × 800 mm</b></td></tr><tr><td colspan="2">The recording PC runs the video recording software (no separate NVR).</td></tr></tbody></table>
+  <p>Cable: about <b>${Math.round(rack.total).toLocaleString()} m</b> of Cat6 in total, longest run ${Math.round(rack.longest)} m${rack.over ? `. <b>${rack.over} runs are over ${MAX_RUN} m and need a PoE extender</b> (red on the plan)` : ` (all within ${MAX_RUN} m)`}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated power: about ${rack.eq.watts} W (cameras on PoE, switches, PC, router).</p>
   <h2>Camera schedule</h2><table><thead><tr>${head.map(h => `<th>${esc(h.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map(h => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table>
   <h2>Camera views</h2><div class="grid">${shots.map(s => `<figure>${s.url ? `<img src="${s.url}">` : '<div style="aspect-ratio:16/9;border:1px dashed #d2c4b5;border-radius:6px;display:grid;place-items:center;color:#766a5e">No picture (view changed)</div>'}<figcaption><b>CAM-${pad2(s.c.id)}</b> ${esc(s.c.name)} — ${s.c.type}, ${s.c.mount} mount, ${s.c.pos.y.toFixed(1)} m high, bearing ${s.c.bearing().toFixed(0)}°, tilt ${s.c.tilt.toFixed(0)}°, ${s.c.hfov.toFixed(0)}° (${lensMM(s.c.hfov).toFixed(1)} mm)</figcaption></figure>`).join('')}</div>
   </body></html>`;
