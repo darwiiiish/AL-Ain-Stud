@@ -11,7 +11,7 @@ THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 
 const DEG = Math.PI / 180;
 const MAX_AREA = 120;        // area cameras ranked (the planner lets you pick any count up to this)
-const DEFAULT_AREA = 60;
+const DEFAULT_AREA = 15;
 const PX_W = 2688;            // 4 MP sensor width (px)
 const PPM = 62;               // EN 62676-4 "observe" pixel density (px/m)
 const LENSES = [100, 60];     // horizontal FOV options (deg): 2.8 mm and 4 mm class

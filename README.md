@@ -24,7 +24,7 @@ Commit the rebuilt `assets/app.js` together with the source.
 - **Area cameras** (top of the camera list) sets how many area cameras you want, 0 to 105. They are placed for the most coverage and the
   coverage is shown next to it. Every box always keeps its own camera. The rack moves to its best spot after each change.
 - The plan is in `source/plan.js`: area cameras ranked so the best layout for n cameras is the first n, their coverage for every n,
-  and one indoor camera per horse box. Default: 60 area cameras. It comes from the coverage optimizer in `tools/coverage/`:
+  and one indoor camera per horse box. Default: 15 area cameras. It comes from the coverage optimizer in `tools/coverage/`:
   `npm run plan`, then open `tools/coverage/index.html` in a browser. After about 20 seconds it prints a new `plan.js`
   (and `window.__coverageSource`, the contents of `assets/coverage_data.js`).
   It samples the site every 1 m at 1 m height and checks line of sight against walls and roofs. Cameras are 4 MP at 62 px/m
@@ -35,7 +35,7 @@ Commit the rebuilt `assets/app.js` together with the source.
   on site they need a PoE extender.
 - The ground each camera sees is shaded green: the selected camera, or every camera with **Coverage**. For planned cameras it comes
   from `assets/coverage_data.js` (made by the optimizer, walls block the view); a moved camera is worked out in the 3D view.
-- Saved layouts use the browser key `hcs_alain_stud_cams_v4`.
+- Saved layouts use the browser key `hcs_alain_stud_cams_v5`.
 
 ### Light by design
 

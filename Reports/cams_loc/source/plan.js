@@ -3,7 +3,7 @@
 // living quarters, WCs, kitchens and offices excluded for privacy.
 // Area cameras are ranked: each adds the most still-uncovered area, so the best layout for n cameras is the first n.
 // Every box camera sees all food and water surfaces in its box and 93.3-100% of the box.
-export const DEFAULT_AREA = 60;
+export const DEFAULT_AREA = 15;
 // weighted coverage (%) of the whole site with n area cameras plus all box cameras, n = 0, 1, 2, ...
 export const PLAN_COVERAGE = [22.9, 35, 46.4, 50.9, 57.9, 60.9, 63.5, 65.9, 68.1, 70.2, 72.9, 74.5, 76, 77.3, 78.4, 80.2, 81.3, 82.2, 83.1, 84.5, 85.1, 85.7, 86.5, 87, 87.5, 87.9, 88.4, 88.8, 89.2, 89.6, 89.9, 90.4, 90.7, 91, 91.3, 91.6, 92.1, 92.3, 92.6, 92.8, 93.1, 93.4, 93.6, 93.8, 94, 94.3, 94.4, 94.6, 94.7, 94.9, 95.1, 95.2, 95.3, 95.4, 95.5, 95.6, 95.7, 95.8, 95.9, 96, 96, 96.1, 96.2, 96.3, 96.4, 96.5, 96.5, 96.6, 96.7, 96.8, 96.8, 96.9, 97, 97, 97.1, 97.1, 97.2, 97.2, 97.2, 97.3, 97.3, 97.3, 97.4, 97.4, 97.4, 97.5, 97.5, 97.5, 97.5, 97.6, 97.6, 97.6, 97.6, 97.7, 97.7, 97.7, 97.7, 97.7, 97.7, 97.8, 97.8, 97.8, 97.8, 97.8, 97.8, 97.9];
 export const PLAN_AREA = [

@@ -16,7 +16,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const DEG = Math.PI / 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const STORE_KEY = 'hcs_alain_stud_cams_v4';
+const STORE_KEY = 'hcs_alain_stud_cams_v5';
 const LAYER_ROOF = 1, LAYER_GIZMO = 3, LAYER_AVATAR = 4;
 
 // ------------------------------------------------------------------ renderer / scene
