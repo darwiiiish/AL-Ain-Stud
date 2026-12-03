@@ -256,6 +256,27 @@ scene.add(mainCam);
 
 let collider = null, staticMeshes = [], roofMeshes = [], palmCircles = [];
 const gizmoRoot = new THREE.Group(); scene.add(gizmoRoot);
+// every camera as a dot of fixed screen size (the real camera models are 10-30 cm and vanish from a distance);
+// from above the dots show through roofs, while walking walls hide them
+function dotTexture(fill) {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  g.beginPath(); g.arc(32, 32, 26, 0, 7); g.fillStyle = fill; g.fill(); g.lineWidth = 8; g.strokeStyle = '#161311'; g.stroke();
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const dotMat = (size, fill) => new THREE.PointsMaterial({ size, sizeAttenuation: false, map: dotTexture(fill), transparent: true, alphaTest: 0.35, depthWrite: false, toneMapped: false, fog: false });
+const camDots = new THREE.Points(new THREE.BufferGeometry(), dotMat(11, '#ecbf84'));
+const selDot = new THREE.Points(new THREE.BufferGeometry(), dotMat(18, '#2ecc71'));
+for (const d of [camDots, selDot]) { d.layers.set(LAYER_GIZMO); d.frustumCulled = false; d.renderOrder = 6; scene.add(d); }
+let dotsDirty = true;
+function updateDots() {
+  dotsDirty = false;
+  const others = state.cams.filter(c => c !== state.selected);
+  camDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(others.flatMap(c => [c.pos.x, c.pos.y, c.pos.z]), 3));
+  selDot.geometry.setAttribute('position', new THREE.Float32BufferAttribute(state.selected ? state.selected.pos.toArray() : [], 3));
+  const above = state.mode === 'overview';
+  for (const d of [camDots, selDot]) { d.material.depthTest = !above; d.material.needsUpdate = true; }
+  selDot.material.depthTest = false;      // the selected camera always shows
+}
 
 // ------------------------------------------------------------------ load model
 async function loadModel() {
@@ -463,14 +484,14 @@ class CCTV {
     this.label.textContent = this.name;
     this.dirty = 2;
     if (this.card) refreshCard(this);
-    rackDirty = true; coverDirty = true; invalidate();
+    rackDirty = true; coverDirty = true; dotsDirty = true; invalidate();
     if (PLAN_ONLY && this.card && state.selected === this) showStill(this);
     if (this.card && !this.box) updateAreaInfo();   // an edited area camera makes it your own layout
   }
   syncVisibility() {
     const sel = state.selected === this;
     this.frustum.visible = sel && !state.showCoverage;
-    coverDirty = true;
+    coverDirty = true; dotsDirty = true;
     this.frustum.material.opacity = sel ? 0.95 : 0.4;
     this.frustum.material.color.set(sel ? 0xecbf84 : 0xffddb4);
     this.label.classList.toggle('sel', sel);
@@ -716,7 +737,7 @@ function addCam(o, select = true) {
 }
 function deleteCam(cam) {
   if (state.mode === 'through' && throughCam === cam) toggleThrough(null);
-  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true; coverDirty = true; invalidate();
+  state.cams = state.cams.filter(c => c !== cam); cam.dispose(); rackDirty = true; coverDirty = true; dotsDirty = true; invalidate();
   if (state.selected === cam) state.selected = null;
   updateCount(); save(); toast(`Deleted ${cam.name}`);
 }
@@ -864,7 +885,7 @@ function onPlaceClick(e) {
 let throughCam = null;
 function setMode(m) {
   if (state.mode === 'through') { throughCam = null; $('#throughBar').hidden = true; }
-  const prev = state.mode; state.mode = m; invalidate();
+  const prev = state.mode; state.mode = m; dotsDirty = true; invalidate();
   $$('.seg button').forEach(b => b.classList.toggle('active', b.dataset.mode === m));
   document.body.dataset.mode = m;
   if (m === 'overview' && prev !== 'overview') {
@@ -1300,6 +1321,7 @@ function frame(now) {
   updateNavigation(dt); updateAvatar(dt); avatarFeeds();
   if (rackDirty) updateRack();
   if (coverDirty) updateCover();
+  if (dotsDirty) { updateDots(); invalidate(); }
   const W = window.innerWidth, H = window.innerHeight, v = viewRect();
   const moved = mainCam.position.distanceToSquared(lastPose.p) > 1e-8 || Math.abs(mainCam.quaternion.dot(lastPose.q)) < 0.9999999;
   const viewDue = moved || drawnVersion !== viewVersion;
