@@ -35,6 +35,10 @@ Commit the rebuilt `assets/app.js` together with the source.
   on site they need a PoE extender.
 - The ground each camera sees is shaded green: the selected camera, or every camera with **Coverage**. For planned cameras it comes
   from `assets/coverage_data.js` (made by the optimizer, walls block the view); a moved camera is worked out in the 3D view.
+- **Export** (top bar) downloads the layout as a spreadsheet (CSV): one row per camera plus one for the rack, with
+  East_m / North_m / Height_m (metres from the site centre), Pan_bearing_deg (compass), Tilt_down_deg, Field_of_view_deg, Range_m
+  (Lens_mm and Cable_m are for reference). Edit it, e.g. in Excel, and load it back with ⋯ → Import edited file.
+  Kind is area, box or rack. Comma or semicolon separated files both work.
 - Saved layouts use the browser key `hcs_alain_stud_cams_v5`.
 
 ### Light by design

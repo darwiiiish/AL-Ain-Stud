@@ -205,20 +205,19 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
   <button id="btnCables" class="btn toggle" title="Show the cable run from every camera to the rack">Cables</button>
   <button id="btnRoofs" class="btn toggle active" title="Show / hide roofs">Roofs</button>
   <button id="btnAdd" class="btn primary" title="Add a camera, then click where to put it"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add camera</button>
+  <button id="btnExport" class="btn" title="Download every camera and the rack as a spreadsheet (East / North / Height in metres, pan, tilt, field of view). Edit it and import it back from the ⋯ menu.">Export</button>
   <div class="menuWrap">
     <button id="btnMenu" class="btn icon" title="More" aria-haspopup="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></button>
     <div id="menu" hidden>
       <button id="btnReport">Printable report</button>
-      <button id="btnCSV">Download camera list (.csv)</button>
       <hr>
-      <button id="btnExport">Save layout to file</button>
-      <button id="btnImport">Open layout file</button>
+      <button id="btnImport">Import edited file</button>
       <hr>
       <button id="btnHelp">How to use</button>
       <button id="btnReset" class="danger">Start over</button>
     </div>
   </div>
-  <input id="fileIn" type="file" accept=".json,application/json" hidden>
+  <input id="fileIn" type="file" accept=".csv,text/csv,.json,application/json" hidden>
 </header>
 
 <main id="view" tabindex="0" aria-label="3D stable view">

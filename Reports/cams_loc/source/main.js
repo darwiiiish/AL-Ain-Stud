@@ -1359,24 +1359,78 @@ function download(name, data, type) {
   const a = document.createElement('a'); a.href = typeof data === 'string' && data.startsWith('data:') ? data : URL.createObjectURL(new Blob([data], { type }));
   a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { a.remove(); }, 100);
 }
-function exportJSON() { download(`AlAinStud_cameras_${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify({ project: 'Al Ain Stud', generated: new Date().toISOString(), coordinate_system: 'metres; E = east, N = north, H = height above ground; pan = compass bearing', rack: rackJSON(), cameras: state.cams.map(c => ({ ...c.toJSON(), bearing: +c.bearing().toFixed(1), lens_mm: +lensMM(c.hfov).toFixed(2), cable_m: Math.round(cableRun(c)) })) }, null, 2), 'application/json'); }
 function scheduleRows() {
   return state.cams.map(c => ({ ID: `CAM-${pad2(c.id)}`, Name: c.name, Type: c.type, Mount: c.mount, E_m: c.pos.x.toFixed(2), N_m: (-c.pos.z).toFixed(2), Height_m: c.pos.y.toFixed(2), Bearing_deg: c.bearing().toFixed(0), Tilt_deg: c.tilt.toFixed(0), HFOV_deg: c.hfov.toFixed(0), Lens_mm: lensMM(c.hfov).toFixed(1), Range_m: c.range, Cable_m: Math.round(cableRun(c)) }));
 }
-function exportCSV() {
-  const rows = scheduleRows(); if (!rows.length) return toast('No cameras to export');
-  const head = Object.keys(rows[0]); const esc = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
-  download(`AlAinStud_camera_schedule_${new Date().toISOString().slice(0, 10)}.csv`, [head.join(','), ...rows.map(r => head.map(h => esc(r[h])).join(','))].join('\n'), 'text/csv');
+// ---- editable layout: one spreadsheet row per camera plus one for the rack; edit it (e.g. in Excel) and import it back
+// Coordinates in metres from the site centre: East, North, Height. Pan is the compass bearing the camera faces.
+const LAYOUT_COLS = ['ID', 'Name', 'Kind', 'Mount', 'Type', 'East_m', 'North_m', 'Height_m', 'Pan_bearing_deg', 'Tilt_down_deg', 'Field_of_view_deg', 'Range_m', 'Lens_mm', 'Cable_m'];
+function exportLayout() {
+  const rows = state.cams.map(c => [c.id, c.name, c.box ? 'box' : 'area', c.mount, c.type, c.pos.x.toFixed(3), (-c.pos.z).toFixed(3), c.pos.y.toFixed(3),
+    c.bearing().toFixed(2), c.tilt.toFixed(2), c.hfov.toFixed(1), c.range, lensMM(c.hfov).toFixed(1), Math.round(cableRun(c))]);
+  rows.push(['', 'Network rack', 'rack', '', '', rack.pos.x.toFixed(3), (-rack.pos.z).toFixed(3), '', (((90 - rack.yaw) % 360 + 360) % 360).toFixed(0), '', '', '', '', '']);
+  const esc = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : v;
+  const csv = '\ufeff' + [LAYOUT_COLS.join(','), ...rows.map(r => r.map(esc).join(','))].join('\r\n');   // BOM: Excel reads the names right
+  download(`AlAinStud_camera_layout_${new Date().toISOString().slice(0, 10)}.csv`, csv, 'text/csv');
+  toast(`Exported ${state.cams.length} cameras + the rack · edit the file and use ⋯ → Import edited file`);
 }
-function importJSON(file) {
+function parseCSV(text) {
+  const rows = []; let row = [], cell = '', q = false;
+  text = text.replace(/^\ufeff/, '');
+  const sep = (text.split(/\r?\n/)[0].match(/;/g) || []).length > (text.split(/\r?\n/)[0].match(/,/g) || []).length ? ';' : ',';   // Excel in some regions saves with ;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; } else if (ch === '"') q = false; else cell += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === sep) { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some(v => v.trim() !== '')) rows.push(row); row = []; }
+    else cell += ch;
+  }
+  row.push(cell); if (row.some(v => v.trim() !== '')) rows.push(row);
+  return rows;
+}
+function applyLayout(list, rackRow, skipped) {
+  state.cams.slice().forEach(c => c.dispose()); state.cams = []; state.selected = null; state.nextId = 1;
+  list.forEach(o => addCam(o, false));
+  if (rackRow) placeRack(rackRow.x, rackRow.z, rackRow.yaw, null); else applyBestSpot();
+  updateRack(); updateCount(); applyFilter(); if (state.cams[0]) selectCam(state.cams[0], false); save();
+  toast(`Imported ${list.length} cameras${rackRow ? ' and the rack' : ''}${skipped ? ` · ${skipped} rows skipped (missing numbers)` : ''}`);
+}
+function importLayout(file) {
   const fr = new FileReader();
   fr.onload = () => {
+    const text = String(fr.result);
     try {
-      const d = JSON.parse(fr.result); const list = d.cameras || d.cams; if (!Array.isArray(list)) throw new Error('no cameras');
-      state.cams.slice().forEach(c => c.dispose()); state.cams = []; state.selected = null; state.nextId = 1;
-      list.forEach(o => addCam({ id: o.id, name: o.name, type: o.type, mount: o.mount, pos: o.pos, yaw: o.yaw, tilt: o.tilt, hfov: o.hfov, range: o.range }, false));
-      applyRackJSON(d.rack); updateCount(); save(); toast(`Imported ${list.length} cameras`);
-    } catch (e) { toast('That file is not a camera layout'); }
+      if (text.trim().startsWith('{')) {          // a layout saved by an earlier version
+        const d = JSON.parse(text); const list = d.cameras || d.cams; if (!Array.isArray(list)) throw new Error('no cameras');
+        const rk = d.rack && Array.isArray(d.rack.pos) ? { x: d.rack.pos[0], z: d.rack.pos[2], yaw: d.rack.yaw ?? 0 } : null;
+        return applyLayout(list.map(o => ({ id: o.id, name: o.name, box: !!o.box, type: o.type, mount: o.mount, pos: o.pos, yaw: o.yaw, tilt: o.tilt, hfov: o.hfov, range: o.range })), rk, 0);
+      }
+      const rows = parseCSV(text); if (rows.length < 2) throw new Error('empty');
+      const head = rows[0].map(h => h.trim().toLowerCase());
+      const col = name => head.indexOf(name.toLowerCase());
+      const num = (r, name) => { const i = col(name); if (i < 0) return NaN; return parseFloat(String(r[i]).replace(',', '.')); };
+      const txt = (r, name) => { const i = col(name); return i < 0 ? '' : String(r[i] || '').trim(); };
+      if (col('East_m') < 0 || col('North_m') < 0) throw new Error('no position columns');
+      const list = []; let rackRow = null, skipped = 0;
+      for (const r of rows.slice(1)) {
+        const kind = txt(r, 'Kind').toLowerCase(), x = num(r, 'East_m'), z = -num(r, 'North_m');
+        if (!isFinite(x) || !isFinite(z)) { skipped++; continue; }
+        const pan = num(r, 'Pan_bearing_deg');
+        if (kind === 'rack') { rackRow = { x, z, yaw: isFinite(pan) ? wrap180(90 - pan) : rack.yaw }; continue; }
+        const h = num(r, 'Height_m'), tilt = num(r, 'Tilt_down_deg'), fov = num(r, 'Field_of_view_deg'), range = num(r, 'Range_m'), id = parseInt(txt(r, 'ID'), 10);
+        const mount = ['wall', 'ceiling', 'pole'].includes(txt(r, 'Mount').toLowerCase()) ? txt(r, 'Mount').toLowerCase() : 'wall';
+        const type = ['bullet', 'dome'].includes(txt(r, 'Type').toLowerCase()) ? txt(r, 'Type').toLowerCase() : (mount === 'ceiling' ? 'dome' : 'bullet');
+        list.push({ id: isFinite(id) ? id : undefined, name: txt(r, 'Name') || undefined, box: kind === 'box', mount, type,
+          pos: [x, isFinite(h) ? clamp(h, 0.5, 12) : state.mountHeight, z], yaw: isFinite(pan) ? wrap180(90 - pan) : 0,
+          tilt: isFinite(tilt) ? clamp(tilt, -15, 90) : 25, hfov: isFinite(fov) ? clamp(fov, 20, 120) : 90, range: isFinite(range) ? range : (kind === 'box' ? 6 : 18) });
+      }
+      if (!list.length) throw new Error('no cameras');
+      // keep IDs unique: anything clashing or missing gets the next free number
+      const used = new Set(); let next = 1;
+      for (const o of list) { if (o.id === undefined || used.has(o.id)) { while (used.has(next)) next++; o.id = next; } used.add(o.id); }
+      applyLayout(list, rackRow, skipped);
+    } catch (err) { toast('That file is not a camera layout (expected the file from Export)'); }
   };
   fr.readAsText(file);
 }
@@ -1479,11 +1533,10 @@ async function boot() {
     $('#btnMenu').addEventListener('click', e => { e.stopPropagation(); $('#menu').hidden = !$('#menu').hidden; });
     $('#menu').addEventListener('click', e => { if (e.target.closest('button') && !e.target.closest('#btnReset')) closeMenu(); });
     document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu, #btnMenu')) closeMenu(); });
-    $('#btnExport').addEventListener('click', exportJSON);
-    $('#btnCSV').addEventListener('click', exportCSV);
+    $('#btnExport').addEventListener('click', exportLayout);
     $('#btnReport').addEventListener('click', openReport);
     $('#btnImport').addEventListener('click', () => $('#fileIn').click());
-    $('#fileIn').addEventListener('change', e => { if (e.target.files[0]) importJSON(e.target.files[0]); e.target.value = ''; });
+    $('#fileIn').addEventListener('change', e => { if (e.target.files[0]) importLayout(e.target.files[0]); e.target.value = ''; });
     $('#btnHelp').addEventListener('click', () => $('#help').hidden = !$('#help').hidden);
     $('#help').addEventListener('click', e => { if (e.target.id === 'help' || e.target.closest('.close')) $('#help').hidden = true; });
     $('#throughExit').addEventListener('click', () => toggleThrough(null));
@@ -1504,7 +1557,7 @@ async function boot() {
       walkPose(mainCam.position, mainCam.quaternion);
       requestAnimationFrame(t => { last = t; frame(t); });
     }
-    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportCSV, exportViews, setAreaCount, maxArea: PLAN_AREA.length, coverOf, liveCover, soft: SOFT, planOnly: PLAN_ONLY,
+    window.__app = { state, player, addCam, setMode, startPlacing, scene, renderer, openReport, exportViews, exportLayout, setAreaCount, maxArea: PLAN_AREA.length, coverOf, liveCover, soft: SOFT, planOnly: PLAN_ONLY,
       planPoint: id => { const c = state.cams.find(k => k.id === id), r = $('#plan2d').getBoundingClientRect(), [x, y] = w2m(c.pos.x, c.pos.z, planImg.width, planImg.height); return [r.left + planView.x + x * planView.s, r.top + planView.y + y * planView.s]; } };
   } catch (err) {
     console.error(err);
