@@ -4,7 +4,8 @@
   "description": "Rebuilds Reports/cams_loc/assets/app.js from Reports/cams_loc/source/main.js",
   "scripts": {
     "bundle": "node build.mjs",
-    "plan": "node build.mjs plan"
+    "plan": "node build.mjs plan",
+    "spots": "node switch_spots.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

@@ -22,7 +22,7 @@ Commit the rebuilt `assets/app.js` together with the source.
 ### Camera plan and rack
 
 - **Area cameras** (top of the camera list) sets how many area cameras you want, 0 to 105. They are placed for the most coverage and the
-  coverage is shown next to it. Every box always keeps its own camera. The rack moves to its best spot after each change.
+  coverage is shown next to it. Every box always keeps its own camera. Switches and rack are re-placed after each change (pinned ones stay).
 - The plan is in `source/plan.js`: area cameras ranked so the best layout for n cameras is the first n, their coverage for every n,
   and one indoor camera per horse box. Default: 15 area cameras. It comes from the coverage optimizer in `tools/coverage/`:
   `npm run plan`, then open `tools/coverage/index.html` in a browser. After about 20 seconds it prints a new `plan.js`
@@ -30,15 +30,25 @@ Commit the rebuilt `assets/app.js` together with the source.
   It samples the site every 1 m at 1 m height and checks line of sight against walls and roofs. Cameras are 4 MP at 62 px/m
   (EN 62676-4 "observe"). Living quarters, WCs, kitchens and offices are left out for privacy.
   Each box camera is the wall spot, aim and lens that sees every food and water surface in its box and the most of the box.
-- The rack holds PoE switches (one per 24 cameras), a router and a recording PC that records like an NVR (no separate NVR or UPS).
-- **Best spot** places the single network rack in the room that gives the shortest total cable. Runs over 90 m are shown in red;
-  on site they need a PoE extender.
+- **Network** (top of the right panel), as installed: one rack with the **core switch and the server**, and **5 PoE switches**
+  on walls around the site. Every camera is cabled (Cat6) to a switch; every switch has one uplink to the core switch.
+  - The panel shows the Cat6 needed (and how many 305 m boxes), split into camera runs and switch uplinks, plus warnings:
+    camera runs over 90 m (PoE extender), uplinks over 90 m (fibre), cameras without a free port.
+  - Each switch row: where it is, cameras / ports, its cable. Click a row (or its tag in 3D) to see only its cameras.
+    Pin, Move (click its real wall: it snaps to the nearest mount spot and is pinned), Go there. − / + changes the
+    number of switches, Ports sets 8 / 16 / 24 / 48.
+  - **Best layout** puts every switch that is not pinned on the wall spot that needs the least cable, and the rack
+    (unless pinned) in the room with the shortest uplinks. Cameras go to the nearest switch with a free port.
+  - Switch spots are in `source/switch_spots.js`: walls at 2.2 m in aisles, passages, tack rooms, stores and service rooms,
+    never in a horse box, a wash bay or living quarters. They come from the site model: `npm run spots`.
+  - Cables (top bar): camera runs in their switch's colour, uplinks white (blue = fibre), red = over 90 m. From
+    Overview they show through the roofs. Runs are estimated along the roof space at 3 m plus 3 m slack each.
 - The ground each camera sees is shaded green: the selected camera, or every camera with **Coverage**. For planned cameras it comes
   from `assets/coverage_data.js` (made by the optimizer, walls block the view); a moved camera is worked out in the 3D view.
-- **Export** (top bar) downloads the layout as a spreadsheet (CSV): one row per camera plus one for the rack, with
+- **Export** (top bar) downloads the layout as a spreadsheet (CSV): one row per camera (with its switch), one per switch and one for the rack, with
   East_m / North_m / Height_m (metres from the site centre), Pan_bearing_deg (compass), Tilt_down_deg, Field_of_view_deg, Range_m
   (Lens_mm and Cable_m are for reference). Edit it, e.g. in Excel, and load it back with ⋯ → Import edited file.
-  Kind is area, box or rack. Comma or semicolon separated files both work.
+  Kind is area, box, switch or rack. Switches in an imported file stay where the file puts them (pinned). Comma or semicolon separated files both work.
 - Saved layouts use the browser key `hcs_alain_stud_cams_v5`.
 
 ### Light by design

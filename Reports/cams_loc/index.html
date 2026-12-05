@@ -174,6 +174,34 @@ body.placing #planNote{display:none}
 #rackCard .ractions{display:flex;gap:6px;margin-top:4px}
 #rackCard .ractions .btn{flex:1;justify-content:center;padding:6px 8px;font-size:12px}
 body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
+#rackCard{gap:4px}
+#rackCard .rhead{align-items:center}
+#rackCard .rhead .btn{padding:4px 10px;font-size:12px}
+#rackCard .rsub .fib{color:#7fd6ff}
+.nrow{display:flex;align-items:center;gap:7px;padding:2px 4px;border-radius:7px;cursor:pointer;font-size:12px;border:1px solid transparent}
+.nrow:hover{background:#221f1d}
+.nrow.sel{border-color:var(--line2);background:#221f1d}
+.nrow.rackrow{cursor:default}
+.nrow .sq{width:11px;height:11px;border:1px solid #161311;border-radius:2px;flex:none}
+.nrow .nname{font-weight:650;min-width:32px}
+.nrow .nroom{color:var(--mute);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nrow .nmeta{font-variant-numeric:tabular-nums;white-space:nowrap}
+.nrow .nmeta.warn{color:#e6a093}
+.nrow .ib{width:24px;height:24px}
+.nrow .ib svg{width:14px;height:14px}
+.nrow .ib.on{color:var(--accent);border-color:var(--line2)}
+.nctl{display:flex;align-items:center;gap:6px;font-size:12px;margin-top:2px}
+.nctl .lbl{font-weight:600;margin-right:2px}
+.nctl button{width:24px;height:24px;border:1px solid var(--line2);background:#221f1d;color:var(--text);border-radius:7px;cursor:pointer;font-size:14px;line-height:1}
+.nctl button:hover{border-color:var(--accent);color:var(--accent)}
+.nctl b{min-width:16px;text-align:center}
+.nctl label{margin-left:auto;color:var(--mute);display:flex;align-items:center;gap:6px}
+.nctl select{background:#161311;border:1px solid var(--line2);color:var(--text);border-radius:6px;padding:3px 5px}
+.net-label{position:absolute;left:0;top:0;pointer-events:auto;cursor:pointer;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:650;white-space:nowrap;
+  background:rgba(22,19,17,.85);border:2px solid #5fa8e8;color:#fff}
+.net-label.sel{background:#2d2927}
+.net-label.rack{border-color:#ecbf84;color:#f5d9aa}
+body.plan-mode .nrow .go{display:none!important}
 #top{gap:10px}
 .seg button{padding:6px 14px}
 .btn.icon{padding:7px 8px}
@@ -202,7 +230,7 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
   </div>
   <div class="grow"></div>
   <button id="btnCov" class="btn toggle" title="Show what every camera covers">Coverage</button>
-  <button id="btnCables" class="btn toggle" title="Show the cable run from every camera to the rack">Cables</button>
+  <button id="btnCables" class="btn toggle" title="Show every cable: cameras to their switch (switch colour), switches to the rack (white; blue = fibre)">Cables</button>
   <button id="btnRoofs" class="btn toggle active" title="Show / hide roofs">Roofs</button>
   <button id="btnAdd" class="btn primary" title="Add a camera, then click where to put it"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Add camera</button>
   <button id="btnExport" class="btn" title="Download every camera and the rack as a spreadsheet (East / North / Height in metres, pan, tilt, field of view). Edit it and import it back from the ⋯ menu.">Export</button>
@@ -238,13 +266,15 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 
 <aside id="panel">
   <div id="rackCard">
-    <div class="rhead"><b>Network rack</b><span id="rackRoom"></span></div>
+    <div class="rhead"><b>Network</b><button id="netBest" class="btn" title="Place every switch that is not pinned on the wall spot that needs the least cable, and the rack in the best room">Best layout</button></div>
     <div id="rackCable" class="rline"></div>
-    <div class="ractions">
-      <button id="rackBest" class="btn" title="Put the rack where the cables are shortest">Best spot</button>
-      <button id="rackMove" class="btn" title="Click the floor where the rack should stand">Move</button>
-      <button id="rackGo" class="btn" title="Walk to the rack">Go there</button>
-    </div>
+    <div class="nrow rackrow"><i class="sq" style="background:#ecbf84"></i><span class="nname">Rack</span><span class="nroom" id="rackRoom"></span><span class="nmeta">core switch · server</span>
+      <button id="rackPin" class="ib" title="Pin the rack so Best layout keeps it here"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></button>
+      <button id="rackMove" class="ib" title="Move: click the floor where the rack should stand"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></svg></button>
+      <button id="rackGo" class="ib go" title="Walk to the rack"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
+    <div id="swList"></div>
+    <div class="nctl"><span class="lbl">PoE switches</span><button id="swMinus" aria-label="One switch less">−</button><b id="swN">5</b><button id="swPlus" aria-label="One switch more">+</button>
+      <label>Ports <select id="swPorts"><option>8</option><option>16</option><option>24</option><option>48</option></select></label></div>
   </div>
   <div class="phead"><h2>Cameras <span class="badge" id="camCount">0</span></h2>
     <div class="seg mini" id="camFilter"><button data-f="all" class="active">All</button><button data-f="area">Areas</button><button data-f="box">Boxes</button></div></div>
@@ -269,8 +299,10 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
     <div class="row"><span>Zoom a camera</span><span>the <b>Zoom</b> slider</span></div>
     <div class="row"><span>Look through it</span><span>double-click its screen</span></div>
     <div class="row"><span>Whole site</span><span><b>Overview</b> · scroll to zoom</span></div>
-    <div class="row"><span>Network rack</span><span><b>Best spot</b> puts it where cables are shortest</span></div>
-    <div class="row"><span>Cable runs</span><span><b>Cables</b> button</span></div>
+    <div class="row"><span>Switches &amp; rack</span><span><b>Best layout</b> places them for the least cable</span></div>
+    <div class="row"><span>Real switch spot</span><span>switch row → move, then click its wall (it gets pinned)</span></div>
+    <div class="row"><span>Cameras on a switch</span><span>click the switch row or its tag</span></div>
+    <div class="row"><span>Cable runs</span><span><b>Cables</b> button (colour = switch, white = uplink)</span></div>
     <div class="row"><span>Cancel / go back</span><span><kbd>Esc</kbd></span></div>
   </div>
   <p style="margin:14px 0 0">Your cameras are saved automatically in this browser. You appear on the camera screens as you walk.</p>
