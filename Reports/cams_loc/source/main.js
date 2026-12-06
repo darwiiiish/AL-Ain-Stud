@@ -1716,6 +1716,10 @@ async function boot() {
     $('#btnCov').addEventListener('click', () => { state.showCoverage = !state.showCoverage; $('#btnCov').classList.toggle('active', state.showCoverage); state.cams.forEach(c => c.syncVisibility()); coverDirty = true; invalidate(); });
     $('#btnRoofs').addEventListener('click', () => { state.showRoofs = !state.showRoofs; applyRoofs(); });
     $('#btnCables').addEventListener('click', () => { if (state.showCables) net.sel = -1; setCables(!state.showCables); rackDirty = true; });
+    // the Network card folds down to its cable total, leaving room for the camera list (remembered in this browser)
+    const netOpen = open => { $('#rackCard').classList.toggle('collapsed', !open); $('#netToggle').setAttribute('aria-expanded', open); try { localStorage.setItem('hcs_alain_net_open', open ? '1' : '0'); } catch (e) { } };
+    netOpen(localStorage.getItem('hcs_alain_net_open') !== '0');
+    $('#netToggle').addEventListener('click', () => netOpen($('#rackCard').classList.contains('collapsed')));
     $('#netBest').addEventListener('click', () => { const before = rack.cat6; optimizeNet(); updateRack(); save(); toast(`Best layout · Cat6 ≈ ${fmtM(rack.cat6)}${before > rack.cat6 + 1 ? ` (${fmtM(before - rack.cat6)} less)` : ''}${net.switches.some(s => s.pinned) || rack.pinned ? ' · pinned ones stayed' : ''}`); });
     $('#rackMove').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'rack' }));
     $('#rackGo').addEventListener('click', goToRack);

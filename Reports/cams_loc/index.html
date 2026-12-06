@@ -178,6 +178,12 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 #rackCard .rhead{align-items:center}
 #rackCard .rhead .btn{padding:4px 10px;font-size:12px}
 #rackCard .rsub .fib{color:#7fd6ff}
+.ntog{display:flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 4px 2px 0;cursor:pointer;color:var(--text)}
+.ntog b{font-size:13px}
+.ntog svg{transition:transform .15s;color:var(--mute)}
+.ntog:hover svg{color:var(--accent)}
+#rackCard.collapsed .ntog svg{transform:rotate(-90deg)}
+#rackCard.collapsed .rsub, #rackCard.collapsed .nrow, #rackCard.collapsed #swList, #rackCard.collapsed .nctl{display:none!important}
 .nrow{display:flex;align-items:center;gap:7px;padding:2px 4px;border-radius:7px;cursor:pointer;font-size:12px;border:1px solid transparent}
 .nrow:hover{background:#221f1d}
 .nrow.sel{border-color:var(--line2);background:#221f1d}
@@ -266,7 +272,7 @@ body.plan-mode .nrow .go{display:none!important}
 
 <aside id="panel">
   <div id="rackCard">
-    <div class="rhead"><b>Network</b><button id="netBest" class="btn" title="Place every switch that is not pinned on the wall spot that needs the least cable, and the rack in the best room">Best layout</button></div>
+    <div class="rhead"><button id="netToggle" class="ntog" title="Show or hide the switches and rack" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><b>Network</b></button><button id="netBest" class="btn" title="Place every switch that is not pinned on the wall spot that needs the least cable, and the rack in the best room">Best layout</button></div>
     <div id="rackCable" class="rline"></div>
     <div class="nrow rackrow"><i class="sq" style="background:#ecbf84"></i><span class="nname">Rack</span><span class="nroom" id="rackRoom"></span><span class="nmeta">core switch · server</span>
       <button id="rackPin" class="ib" title="Pin the rack so Best layout keeps it here"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></button>
