@@ -165,7 +165,7 @@ body.placing #planNote{display:none}
 .seg.mini{padding:2px}.seg.mini button{padding:3px 10px;font-size:11.5px}
 #phaseCtl{padding:8px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
 #phaseBar{align-items:center;gap:2px}#phaseBar .lbl{color:var(--mute);font-size:11.5px;padding:0 8px 0 6px;margin-right:auto}
-#phaseBar button{min-width:30px;justify-content:center}
+#phaseBar button{min-width:30px;justify-content:center}#phaseView{align-items:center;gap:2px}#phaseView .lbl{color:var(--mute);font-size:11.5px;padding:0 8px 0 6px;margin-right:auto}
 #phaseInfo{font-size:12px;color:var(--mute);line-height:1.4}#phaseInfo b{color:var(--text)}#phaseInfo small{display:block;font-size:11px;margin-top:1px}
 .bar .ph{font:600 10px Consolas,"Cascadia Mono",ui-monospace,monospace;color:#ecbf84;min-width:18px}
 #rackCard{padding:12px 14px;border-bottom:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;gap:5px}
@@ -290,8 +290,9 @@ body.plan-mode .nrow .go{display:none!important}
   <div class="phead"><h2>Cameras <span class="badge" id="camCount">0</span></h2>
     <div class="seg mini" id="camFilter"><button data-f="all" class="active">All</button><button data-f="area">Areas</button><button data-f="box">Boxes</button></div></div>
   <div id="phaseCtl">
-    <div class="seg mini" id="phaseBar" aria-label="Rollout phase"><span class="lbl">Rollout</span><button data-p="1">1</button><button data-p="2">2</button><button data-p="3">3</button><button data-p="4">4</button><button data-p="5">5</button><button data-p="6">6</button></div>
+    <div class="seg mini" id="phaseBar" aria-label="Current rollout phase"><span class="lbl">We are in phase</span><button data-p="1">1</button><button data-p="2">2</button><button data-p="3">3</button><button data-p="4">4</button><button data-p="5">5</button><button data-p="6">6</button><button data-p="0" title="Show all six phases at once">All</button></div>
     <div id="phaseInfo"></div>
+    <div class="seg mini" id="phaseView" aria-label="List"><span class="lbl">List</span><button data-v="live" class="active">All live</button><button data-v="new">New this phase</button></div>
   </div>
   <div id="areaCtl" title="Set how many area cameras you want: they are placed for the most coverage. Every box always keeps its own camera.">
     <span class="lbl">Area cameras</span>

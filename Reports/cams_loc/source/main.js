@@ -270,8 +270,11 @@ const camDots = new THREE.Points(new THREE.BufferGeometry(), dotMat(11, '#ecbf84
 const selDot = new THREE.Points(new THREE.BufferGeometry(), dotMat(18, '#2ecc71'));
 for (const d of [camDots, selDot]) { d.layers.set(LAYER_GIZMO); d.frustumCulled = false; d.renderOrder = 6; scene.add(d); }
 let dotsDirty = true;
-// rollout phase picked in the camera panel (0 = all): the 3D view shows the cameras live by then, the list only that phase's
-let phaseSel = 0;
+// the rollout phase we are in now (0 = all six): only the cameras live by then show, in the 3D view, the list and the coverage.
+// 'New this phase' narrows the list to the cameras that go live in this phase.
+const PHASE_KEY = 'hcs_alain_stud_phase_v1';
+let phaseSel = (() => { try { const raw = localStorage.getItem(PHASE_KEY), v = raw === null ? 1 : +raw; return v >= 0 && v <= PHASES.length ? v : 1; } catch (e) { return 1; } })();
+let phaseNewOnly = false;
 const inPhase = c => !phaseSel || !phaseOf(c) || phaseOf(c) <= phaseSel;
 function updateDots() {
   dotsDirty = false;
@@ -865,7 +868,7 @@ const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b /
 function selectCam(cam, scroll) {
   if (cam && cam.card?.hidden) {   // selecting from a 3D tag shows its card
     camFilter = 'all';
-    if (phaseSel && phaseOf(cam) !== phaseSel) { phaseSel = 0; dotsDirty = true; coverDirty = true; }
+    phaseNewOnly = false;
     applyFilter();
   }
   state.selected = cam;
@@ -909,7 +912,7 @@ function setAreaCount(n, now = false) {
     state.cams.slice().forEach(c => c.dispose()); state.cams = []; state.selected = null; state.nextId = 1;
     planCams(n, boxes.length ? boxes : PLAN_BOXES).forEach(o => addCam(o, false));
     optimizeNet(); updateRack(); updateCount(); applyFilter();
-    if (state.cams[0]) selectCam(state.cams[0], false);
+    { const f = state.cams.find(inPhase); if (f) selectCam(f, false); };
     save(); toast(`${n} area cameras + ${state.cams.filter(c => c.box).length} box cameras · ${PLAN_COVERAGE[n]}% covered · switches and rack re-placed (pinned ones stay)`);
   };
   if (now) apply(); else areaTimer = setTimeout(apply, 350);   // let quick clicks on − / + settle first
@@ -917,27 +920,34 @@ function setAreaCount(n, now = false) {
 
 let camFilter = 'all';
 function applyFilter() {
-  for (const c of state.cams) if (c.card) c.card.hidden = (camFilter !== 'all' && (camFilter === 'box') !== c.box) || (phaseSel > 0 && phaseOf(c) !== phaseSel);
+  for (const c of state.cams) if (c.card) c.card.hidden = (camFilter !== 'all' && (camFilter === 'box') !== c.box) || !inPhase(c) || (phaseNewOnly && phaseSel > 0 && phaseOf(c) !== phaseSel);
   $$('#camFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === camFilter));
   updatePhaseInfo();
 }
 function updatePhaseInfo() {
   $$('#phaseBar button').forEach(b => b.classList.toggle('active', +b.dataset.p === phaseSel));
+  $$('#phaseView button').forEach(b => b.classList.toggle('active', (b.dataset.v === 'new') === phaseNewOnly));
   const el = $('#phaseInfo'); if (!el) return;
-  if (!phaseSel) { el.innerHTML = `<b>All 6 phases</b> · ${PHASES.map(p => state.cams.filter(c => phaseOf(c) === p.n).length).join(' + ')} cameras`; return; }
-  const p = PHASES[phaseSel - 1], mine = state.cams.filter(c => phaseOf(c) === phaseSel), live = state.cams.filter(inPhase).length;
-  el.innerHTML = `<b>Phase ${p.n} · ${p.title}</b> · ${mine.length} new cameras, ${live} live in total<small>${p.note}</small>`;
+  const live = state.cams.filter(inPhase), nb = live.filter(c => c.box).length, na = live.length - nb;
+  let cov = '';
+  if (COVER && live.length) {
+    const seen = new Set(); for (const c of live) { const idx = coverOf(c); if (idx) for (const i of idx) seen.add(i); }
+    cov = ` · ${(seen.size / COVER.cells.length * 100).toFixed(0)}% of the site ground in view`;
+  }
+  const head = phaseSel ? `Phase ${phaseSel} of ${PHASES.length} · ${PHASES[phaseSel - 1].title}` : 'All six phases';
+  el.innerHTML = `<b>${head}</b> · ${live.length} cameras live (${nb} boxes, ${na} area)${cov}${phaseSel ? `<small>New in this phase: ${PHASES[phaseSel - 1].note}</small>` : ''}`;
+  $('#camCount').textContent = live.length;
 }
 function setPhase(n) {
-  phaseSel = phaseSel === n ? 0 : n;
+  phaseSel = n;
+  try { localStorage.setItem(PHASE_KEY, String(n)); } catch (e) { /* storage unavailable */ }
   if (state.selected && !inPhase(state.selected)) selectCam(null, false);
   applyFilter(); dotsDirty = true; coverDirty = true; state.cams.forEach(c => c.syncVisibility()); invalidate();
   feedList.scrollTop = 0;
 }
 function updateCount() {
   updateAreaInfo();
-  $('#camCount').textContent = state.cams.length;
-  $('#emptyFeeds').hidden = state.cams.length > 0; updatePhaseInfo();
+  $('#emptyFeeds').hidden = state.cams.length > 0; applyFilter();
 }
 
 // ------------------------------------------------------------------ persistence
@@ -1608,7 +1618,7 @@ function applyLayout(list, rackRow, skipped, swRows = [], ports) {
   // switches from the file stay where the file puts them; without any, they are placed for the least cable
   if (swRows.length) { while (net.switches.length) removeSwitch(); swRows.forEach(o => makeSwitch({ ...o, room: roomOfSpot(o.x, o.z), pinned: true })); if (!rackRow) optimizeNet(); }
   else optimizeNet();
-  updateRack(); updateCount(); applyFilter(); if (state.cams[0]) selectCam(state.cams[0], false); save();
+  updateRack(); updateCount(); applyFilter(); { const f = state.cams.find(inPhase); if (f) selectCam(f, false); }; save();
   toast(`Imported ${list.length} cameras${swRows.length ? `, ${swRows.length} switches` : ''}${rackRow ? ' and the rack' : ''}${skipped ? ` · ${skipped} rows skipped (missing numbers)` : ''}`);
 }
 function importLayout(file) {
@@ -1732,7 +1742,7 @@ async function boot() {
     (saved ? saved.cams : DEFAULT_CAMS).forEach(o => addCam(o, false));
     if (saved?.nextId) state.nextId = Math.max(state.nextId, saved.nextId);
     applyRackJSON(saved?.rack); updateRack();
-    if (state.cams[0]) selectCam(state.cams[0], false);
+    { const f = state.cams.find(inPhase); if (f) selectCam(f, false); };
     if (PLAN_ONLY) bindPlanView(); else { bindViewInput(); bindPad(); bindMinimap(); }
     $$('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
     $('#btnAdd').addEventListener('click', () => state.placing ? stopPlacing() : startPlacing({ kind: 'new' }));
@@ -1758,6 +1768,7 @@ async function boot() {
       else selectSwitch(j);
     });
     $$('#phaseBar button').forEach(b => b.addEventListener('click', () => setPhase(+b.dataset.p)));
+    $$('#phaseView button').forEach(b => b.addEventListener('click', () => { phaseNewOnly = b.dataset.v === 'new'; applyFilter(); feedList.scrollTop = 0; }));
     $$('#camFilter button').forEach(b => b.addEventListener('click', () => { camFilter = b.dataset.f; applyFilter(); feedList.scrollTop = 0; }));
     $('#areaN').max = PLAN_AREA.length;
     $('#areaMinus').addEventListener('click', () => setAreaCount(+$('#areaN').value - 1));

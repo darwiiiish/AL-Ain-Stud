@@ -1,26 +1,34 @@
-// Rollout in six phases: cameras are switched on in waves, not all at once.
-// A camera belongs to the phase that lists its name. Area cameras the plan adds beyond the ones listed
-// (the area count can go up to 105) are extras and join the last phase.
-export const PHASES = [
-  { n: 1, title: 'Pilot', note: '2 boxes and 8 area cameras: gates and the central aisles and passage',
-    names: ['Box A7', 'Box B23',
-      'Site north-east 1', 'Site north-west 1', 'Site south-east 1', 'Service yard 1',
-      'Block A aisle 1', 'Block B aisle E2 1', 'Block B aisle E3 1', 'Block B cross passage 1'] },
-  { n: 2, title: 'Block A', note: 'the other 14 boxes of Block A and its second aisle camera',
-    names: ['Box A1', 'Box A2', 'Box A3', 'Box A4', 'Box A5', 'Box A6', 'Box A8', 'Box A9', 'Box A10', 'Box A11', 'Box A12', 'Box A13', 'Box A14', 'Box A15',
-      'Block A aisle 2'] },
-  { n: 3, title: 'Block B west', note: 'boxes B1 to B12 and the first two courtyard paddock cameras',
-    names: ['Box B1', 'Box B2', 'Box B3', 'Box B4', 'Box B5', 'Box B6', 'Box B7', 'Box B8', 'Box B9', 'Box B10', 'Box B11', 'Box B12',
-      'Courtyard paddock 1', 'Courtyard paddock 2'] },
-  { n: 4, title: 'Block B middle', note: 'boxes B13 to B21 and the north aisle',
-    names: ['Box B13', 'Box B14', 'Box B15', 'Box B16', 'Box B17', 'Box B18', 'Box B19', 'Box B20', 'Box B21',
-      'Block B north aisle'] },
-  { n: 5, title: 'Block B east', note: 'boxes B22 and B24 to B30, third courtyard paddock and the east side',
-    names: ['Box B22', 'Box B24', 'Box B25', 'Box B26', 'Box B27', 'Box B28', 'Box B29', 'Box B30',
-      'Courtyard paddock 3', 'Site east 1'] },
-  { n: 6, title: 'Training grounds', note: 'arenas, lunging ring, west side, and any extra area cameras',
-    names: ['Arena 1', 'Arena 2', 'Lunging ring 1', 'Site west 1'] },
+// Rollout in six phases: the cameras go live in waves, not all at once.
+// Area cameras follow the coverage optimizer's ranking (plan.js): the first n ranked cameras are the best layout for n,
+// so each phase takes the next slice of the ranking and the layout stays as good as it can be at every step.
+// Box cameras go in the order of the stable: the pilot has one box in each block, then Block A, then Block B in numbered order.
+// Area cameras beyond the 18 below (the area count can go up to 105) are extras and join the last phase.
+import { PLAN_AREA } from './plan.js';
+
+const AREA_SLICES = [[0, 8], [8, 10], [10, 12], [12, 14], [14, 16], [16, 18]];   // ranks 1-8, 9-10, ...
+const boxes = (p, a, b, skip = []) => Array.from({ length: b - a + 1 }, (_, i) => `Box ${p}${a + i}`).filter(n => !skip.includes(n));
+const BOXES = [
+  ['Box A7', 'Box B23'],
+  boxes('A', 1, 15, ['Box A7']),
+  boxes('B', 1, 8),
+  boxes('B', 9, 16),
+  [...boxes('B', 17, 22), 'Box B24'],
+  boxes('B', 25, 30),
 ];
+const NOTE = [
+  '2 boxes (one in each block) and the 8 area cameras that see the most of the site',
+  'the rest of Block A and the next 2 area cameras',
+  'boxes B1 to B8 and 2 more area cameras',
+  'boxes B9 to B16 and 2 more area cameras',
+  'boxes B17 to B22 and B24, and 2 more area cameras',
+  'boxes B25 to B30, the last 2 area cameras and any extras',
+];
+const TITLE = ['Pilot', 'Block A', 'Block B · 1', 'Block B · 2', 'Block B · 3', 'Block B · 4'];
+
+export const PHASES = BOXES.map((bx, i) => ({
+  n: i + 1, title: TITLE[i], note: NOTE[i],
+  names: [...bx, ...PLAN_AREA.slice(...AREA_SLICES[i]).map(c => c.name)],
+}));
 const BY_NAME = new Map(PHASES.flatMap(p => p.names.map(n => [n, p.n])));
 export const LAST_PHASE = PHASES.length;
 // 0 = not part of the rollout (a camera you added yourself)
