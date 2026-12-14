@@ -19,6 +19,14 @@ npm run bundle
 
 Commit the rebuilt `assets/app.js` together with the source.
 
+### Rollout phases
+
+The cameras go live in six phases, not all at once (`Reports/cams_loc/source/phases.js` lists which camera is in which phase).
+**Rollout 1–6** in the camera panel shows one phase: the list holds that phase's new cameras (each card carries its `P1`–`P6` tag),
+and the 3D view shows every camera live by then, earlier phases included. Click the same number again for all.
+Phase 1 is 2 boxes (A7, B23) and 8 area cameras: the gates and the central aisles and passage. The default plan is now 18 area cameras + 45 boxes = 63.
+The gates are the perimeter and service-yard cameras; the model has no gates, so check them against the site plan.
+
 ### Camera plan and rack
 
 - **Area cameras** (top of the camera list) sets how many area cameras you want, 0 to 105. They are placed for the most coverage and the

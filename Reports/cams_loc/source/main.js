@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { DEFAULT_AREA, PLAN_COVERAGE, PLAN_AREA, PLAN_BOXES } from './plan.js';
+import { PHASES, phaseOf } from './phases.js';
 import { SWITCH_SPOTS } from './switch_spots.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -269,11 +270,14 @@ const camDots = new THREE.Points(new THREE.BufferGeometry(), dotMat(11, '#ecbf84
 const selDot = new THREE.Points(new THREE.BufferGeometry(), dotMat(18, '#2ecc71'));
 for (const d of [camDots, selDot]) { d.layers.set(LAYER_GIZMO); d.frustumCulled = false; d.renderOrder = 6; scene.add(d); }
 let dotsDirty = true;
+// rollout phase picked in the camera panel (0 = all): the 3D view shows the cameras live by then, the list only that phase's
+let phaseSel = 0;
+const inPhase = c => !phaseSel || !phaseOf(c) || phaseOf(c) <= phaseSel;
 function updateDots() {
   dotsDirty = false;
-  const others = state.cams.filter(c => c !== state.selected);
+  const others = state.cams.filter(c => c !== state.selected && inPhase(c));
   camDots.geometry.setAttribute('position', new THREE.Float32BufferAttribute(others.flatMap(c => [c.pos.x, c.pos.y, c.pos.z]), 3));
-  selDot.geometry.setAttribute('position', new THREE.Float32BufferAttribute(state.selected ? state.selected.pos.toArray() : [], 3));
+  selDot.geometry.setAttribute('position', new THREE.Float32BufferAttribute(state.selected && inPhase(state.selected) ? state.selected.pos.toArray() : [], 3));
   const above = state.mode === 'overview';
   for (const d of [camDots, selDot]) { d.material.depthTest = !above; d.material.needsUpdate = true; }
   selDot.material.depthTest = false;      // the selected camera always shows
@@ -785,7 +789,7 @@ function makeCard(cam) {
       <div class="vignette"></div>
     </div>
     <div class="bar">
-      <span class="rid"></span><input class="name" spellcheck="false" maxlength="40" aria-label="Camera name"/>
+      <span class="rid"></span><span class="ph"></span><input class="name" spellcheck="false" maxlength="40" aria-label="Camera name"/>
       <button class="ib" data-act="through" title="Look through this camera">${ICON.eye}</button>
       <button class="ib" data-act="aim" title="Point at: click what it should look at">${ICON.target}</button>
       <button class="ib" data-act="move" title="Move: click a new spot for it">${ICON.move}</button>
@@ -847,6 +851,7 @@ function wrap180(a) { return ((a + 180) % 360 + 360) % 360 - 180; }
 function refreshCard(cam) {
   const el = cam.card; if (!el) return;
   $('.rid', el).textContent = String(cam.id).padStart(2, '0');
+  const ph = phaseOf(cam), pe = $('.ph', el); pe.textContent = ph ? `P${ph}` : ''; pe.title = ph ? `Rollout phase ${ph}: ${PHASES[ph - 1].title}` : '';
   const ni = $('.name', el); if (document.activeElement !== ni) ni.value = cam.name;
   $('[data-k=type]', el).value = cam.type; $('[data-k=mount]', el).value = cam.mount;
   const set = (k, v, txt) => { const r = $(`[data-k=${k}]`, el); if (document.activeElement !== r) r.value = v; r.nextElementSibling.textContent = txt; };
@@ -858,7 +863,11 @@ function refreshCard(cam) {
 const compass = b => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(b / 45) % 8];
 
 function selectCam(cam, scroll) {
-  if (cam && cam.card?.hidden) { camFilter = 'all'; applyFilter(); }   // selecting from a 3D tag shows its card
+  if (cam && cam.card?.hidden) {   // selecting from a 3D tag shows its card
+    camFilter = 'all';
+    if (phaseSel && phaseOf(cam) !== phaseSel) { phaseSel = 0; dotsDirty = true; coverDirty = true; }
+    applyFilter();
+  }
   state.selected = cam;
   // only the selected camera shows its view: the prepared picture first, a live 3D view only once it changes
   if (cam && !cam.shown) { cam.shown = true; if (showStill(cam) && !PLAN_ONLY && !cam.live) cam.dirty = 0; }
@@ -908,13 +917,27 @@ function setAreaCount(n, now = false) {
 
 let camFilter = 'all';
 function applyFilter() {
-  for (const c of state.cams) if (c.card) c.card.hidden = camFilter !== 'all' && (camFilter === 'box') !== c.box;
+  for (const c of state.cams) if (c.card) c.card.hidden = (camFilter !== 'all' && (camFilter === 'box') !== c.box) || (phaseSel > 0 && phaseOf(c) !== phaseSel);
   $$('#camFilter button').forEach(b => b.classList.toggle('active', b.dataset.f === camFilter));
+  updatePhaseInfo();
+}
+function updatePhaseInfo() {
+  $$('#phaseBar button').forEach(b => b.classList.toggle('active', +b.dataset.p === phaseSel));
+  const el = $('#phaseInfo'); if (!el) return;
+  if (!phaseSel) { el.innerHTML = `<b>All 6 phases</b> · ${PHASES.map(p => state.cams.filter(c => phaseOf(c) === p.n).length).join(' + ')} cameras`; return; }
+  const p = PHASES[phaseSel - 1], mine = state.cams.filter(c => phaseOf(c) === phaseSel), live = state.cams.filter(inPhase).length;
+  el.innerHTML = `<b>Phase ${p.n} · ${p.title}</b> · ${mine.length} new cameras, ${live} live in total<small>${p.note}</small>`;
+}
+function setPhase(n) {
+  phaseSel = phaseSel === n ? 0 : n;
+  if (state.selected && !inPhase(state.selected)) selectCam(null, false);
+  applyFilter(); dotsDirty = true; coverDirty = true; state.cams.forEach(c => c.syncVisibility()); invalidate();
+  feedList.scrollTop = 0;
 }
 function updateCount() {
   updateAreaInfo();
   $('#camCount').textContent = state.cams.length;
-  $('#emptyFeeds').hidden = state.cams.length > 0;
+  $('#emptyFeeds').hidden = state.cams.length > 0; updatePhaseInfo();
 }
 
 // ------------------------------------------------------------------ persistence
@@ -1299,7 +1322,7 @@ function paintCover(cv, list) {
 let coverMissing = [];
 function updateCover() {
   coverDirty = false;
-  const list = state.showCoverage ? state.cams : (state.selected ? [state.selected] : []);
+  const list = state.showCoverage ? state.cams.filter(inPhase) : (state.selected ? [state.selected] : []);
   coverMissing = paintCover(covCanvas, list);
   covTex.needsUpdate = true; covPlane.visible = !!COVER && list.length > 0;
   invalidate();
@@ -1471,7 +1494,7 @@ function updateLabels() {
     const behind = s.z > 1 || s.z < -1 || state.mode === 'through' && throughCam === c;
     const dist = mainCam.position.distanceTo(c.pos);
     // keep the view readable with many cameras: nearby tags while walking, only the selected one from above
-    const far = state.selected !== c && (state.mode === 'overview' || dist > 30 || c.hidden);
+    const far = state.selected !== c && (state.mode === 'overview' || dist > 30 || c.hidden) || !inPhase(c);
     if (behind || far) { c.label.style.display = 'none'; continue; }
     c.label.style.display = '';
     c.label.style.transform = `translate(${(s.x + 1) / 2 * r.width}px, ${(1 - s.y) / 2 * r.height}px) translate(-50%, -100%)`;
@@ -1734,6 +1757,7 @@ async function boot() {
       else if (a === 'go') { if (!PLAN_ONLY) goTo(s.pos, s.yaw, 2.4); }
       else selectSwitch(j);
     });
+    $$('#phaseBar button').forEach(b => b.addEventListener('click', () => setPhase(+b.dataset.p)));
     $$('#camFilter button').forEach(b => b.addEventListener('click', () => { camFilter = b.dataset.f; applyFilter(); feedList.scrollTop = 0; }));
     $('#areaN').max = PLAN_AREA.length;
     $('#areaMinus').addEventListener('click', () => setAreaCount(+$('#areaN').value - 1));
