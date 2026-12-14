@@ -54,6 +54,9 @@ only the cameras live by then show in the list, the 3D view and the coverage, wi
   - Each switch row: where it is, cameras / ports, its cable. Click a row (or its tag in 3D) to see only its cameras.
     Pin, Move (click its real wall: it snaps to the nearest mount spot and is pinned), Go there. − / + changes the
     number of switches, Ports sets 8 / 16 / 24 / 48.
+  - **PoE switches** can be 0: every camera is then cabled straight to the server in the rack. The rack row shows the cameras
+    on it / Ports (Ports is then the server's), the cable is counted camera → rack, and Best layout puts the rack where the
+    cameras' cable is shortest. A 0 is saved and kept.
   - **Best layout** puts every switch that is not pinned on the wall spot that needs the least cable, and the rack
     (unless pinned) in the room with the shortest uplinks. Cameras go to the nearest switch with a free port.
   - Switch spots are in `source/switch_spots.js`: walls at 2.2 m in aisles, passages, tack rooms, stores and service rooms,

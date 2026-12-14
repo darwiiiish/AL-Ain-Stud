@@ -194,6 +194,7 @@ body.placing #rackMove{border-color:var(--accent);color:var(--accent)}
 .nrow:hover{background:#221f1d}
 .nrow.sel{border-color:var(--line2);background:#221f1d}
 .nrow.rackrow{cursor:default}
+.nctl button:disabled{opacity:.4;cursor:default}
 .nrow .sq{width:11px;height:11px;border:1px solid #161311;border-radius:2px;flex:none}
 .nrow .nname{font-weight:650;min-width:32px}
 .nrow .nroom{color:var(--mute);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -280,13 +281,13 @@ body.plan-mode .nrow .go{display:none!important}
   <div id="rackCard">
     <div class="rhead"><button id="netToggle" class="ntog" title="Show or hide the switches and rack" aria-expanded="true"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><b>Network</b></button><button id="netBest" class="btn" title="Place every switch that is not pinned on the wall spot that needs the least cable, and the rack in the best room">Best layout</button></div>
     <div id="rackCable" class="rline"></div>
-    <div class="nrow rackrow"><i class="sq" style="background:#ecbf84"></i><span class="nname">Rack</span><span class="nroom" id="rackRoom"></span><span class="nmeta">core switch · server</span>
+    <div class="nrow rackrow"><i class="sq" style="background:#ecbf84"></i><span class="nname">Rack</span><span class="nroom" id="rackRoom"></span><span class="nmeta" id="rackMeta">core switch · server</span>
       <button id="rackPin" class="ib" title="Pin the rack so Best layout keeps it here"><svg viewBox="0 0 24 24"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></button>
       <button id="rackMove" class="ib" title="Move: click the floor where the rack should stand"><svg viewBox="0 0 24 24"><path d="M12 2v20M2 12h20M12 2l-3 3M12 2l3 3M12 22l-3-3M12 22l3-3M2 12l3-3M2 12l3 3M22 12l-3-3M22 12l-3 3"/></svg></button>
       <button id="rackGo" class="ib go" title="Walk to the rack"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
     <div id="swList"></div>
-    <div class="nctl"><span class="lbl">PoE switches</span><button id="swMinus" aria-label="One switch less">−</button><b id="swN">5</b><button id="swPlus" aria-label="One switch more">+</button>
-      <label>Ports <select id="swPorts"><option>8</option><option>16</option><option>24</option><option>48</option></select></label></div>
+    <div class="nctl"><span class="lbl">PoE switches</span><button id="swMinus" aria-label="One switch less" title="0 = cameras cabled straight to the server">−</button><b id="swN">5</b><button id="swPlus" aria-label="One switch more">+</button>
+      <label title="Ports on each PoE switch; with no switches, on the server">Ports <select id="swPorts"><option>8</option><option>16</option><option>24</option><option>48</option></select></label></div>
   </div>
   <div class="phead"><h2>Cameras <span class="badge" id="camCount">0</span></h2>
     <div class="seg mini" id="camFilter"><button data-f="all" class="active">All</button><button data-f="area">Areas</button><button data-f="box">Boxes</button></div></div>

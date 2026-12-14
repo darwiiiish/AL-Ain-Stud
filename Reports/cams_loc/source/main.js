@@ -550,10 +550,16 @@ cableLines.layers.set(LAYER_GIZMO); cableLines.frustumCulled = false; cableLines
 // cable lengths: up to the tray, along x then z, down into the switch / rack, plus slack
 const dropTo = (c, x, z) => Math.abs(c.pos.x - x) + Math.abs(c.pos.z - z) + Math.abs(c.pos.y - TRAY_H) + (TRAY_H - SW_H) + SLACK;
 const uplinkTo = (x, z, rx = rack.pos.x, rz = rack.pos.z) => Math.abs(x - rx) + Math.abs(z - rz) + (TRAY_H - SW_H) + (TRAY_H - RACK_TOP) + SLACK;
+// no PoE switches: the cameras are cabled straight to the rack (its core switch / server), c.sw = RACK
+const RACK = -2;
+const direct = () => net.switches.length === 0;
+const dropToRack = c => Math.abs(c.pos.x - rack.pos.x) + Math.abs(c.pos.z - rack.pos.z) + Math.abs(c.pos.y - TRAY_H) + (TRAY_H - RACK_TOP) + SLACK;
 function cableRun(c) {
+  if (direct()) return dropToRack(c);
   const s = net.switches[c.sw]; if (s) return dropTo(c, s.pos.x, s.pos.z);
-  return net.switches.length ? Math.min(...net.switches.map(k => dropTo(c, k.pos.x, k.pos.z))) : 0;
+  return Math.min(...net.switches.map(k => dropTo(c, k.pos.x, k.pos.z)));
 }
+const swLabel = c => c.sw === RACK ? 'Rack' : swLabel(c);
 const swName = j => `SW${j + 1}`;
 const swColor = j => SW_COLORS[j % SW_COLORS.length];
 // Cameras to switches: each camera to the nearest switch with a free port; the cameras with the most to lose choose first.
@@ -611,7 +617,7 @@ function placeRack(x, z, yaw, room) { rack.pos.set(x, 0, z); rack.yaw = yaw; rac
 // uplink; runs over 90 m and cameras without a free port weigh extra. Greedy fill, then swap spots while it gets shorter.
 function optimizeNet() {
   const cams = liveCams(), cap = net.ports, K = net.switches.length, nC = cams.length;
-  if (!K) { if (!rack.pinned) { const b = bestRackFor([]); placeRack(b.x, b.z, b.yaw, b.room); } return; }
+  if (!K) { if (!rack.pinned) { const b = bestRackFor(cams.map(c => ({ x: c.pos.x, z: c.pos.z }))); placeRack(b.x, b.z, b.yaw, b.room); } net.sel = -1; rackDirty = true; return; }
   const cand = SPOTS.slice(); const slots = net.switches.map(s => s.pinned ? (cand.push({ x: s.pos.x, z: s.pos.z, yaw: s.yaw, room: s.room, pin: true }), cand.length - 1) : -1);
   const N = cand.length, D = new Float32Array(nC * N);
   for (let i = 0; i < nC; i++) for (let p = 0; p < N; p++) { const L = dropTo(cams[i], cand[p].x, cand[p].z); D[i * N + p] = L > MAX_RUN ? L + (L - MAX_RUN) * 4 : L; }
@@ -654,7 +660,7 @@ function optimizeNet() {
   net.sel = -1; rackDirty = true;
 }
 function setSwitchCount(n, reopt = true) {
-  n = clamp(Math.round(n), 1, SW_COLORS.length);
+  n = clamp(Math.round(n), 0, SW_COLORS.length);
   while (net.switches.length > n) removeSwitch();
   while (net.switches.length < n) makeSwitch();
   if (reopt) optimizeNet();
@@ -703,9 +709,10 @@ function buildNetModels() {
 function equipment() { return { watts: Math.round(liveCams().length * 7 / 0.9 + net.switches.length * 25 + 30 + 250) }; }   // cameras on PoE, PoE switches, core switch, server
 function updateRack() {
   rackDirty = false; invalidate();
-  const live = liveCams(), sws = net.switches, a = assignCams(live, sws.map(s => ({ x: s.pos.x, z: s.pos.z })), net.ports);
+  const live = liveCams(), sws = net.switches, D = direct();
+  const a = assignCams(live, D ? [{ x: rack.pos.x, z: rack.pos.z }] : sws.map(s => ({ x: s.pos.x, z: s.pos.z })), net.ports);
   state.cams.forEach(c => { c.sw = -1; });
-  live.forEach((c, i) => { c.sw = a.of[i]; c.cable = cableRun(c); });
+  live.forEach((c, i) => { c.sw = D ? (a.of[i] === 0 ? RACK : -1) : a.of[i]; c.cable = cableRun(c); });
   const key = `${sws.length}|${net.ports}`;
   if (key !== rackModelKey) { rackModelKey = key; buildNetModels(); }
   rackGroup.position.copy(rack.pos); rackGroup.rotation.y = (rack.yaw + 90) * DEG;   // local +z (cabinet front) -> facing yaw
@@ -721,8 +728,10 @@ function updateRack() {
   };
   const st = sws.map(() => ({ n: 0, drop: 0, longest: 0 }));
   let drop = 0, longest = 0, over = 0;
+  let atRack = 0;
   for (const c of live) {
     const L = c.cable; drop += L; longest = Math.max(longest, L); if (L > MAX_RUN) over++;
+    if (D) { if (c.sw === RACK) atRack++; route(c.pos, rack.pos.x, rack.pos.z, RACK_TOP, L > MAX_RUN || c.sw !== RACK ? bad : new THREE.Color(0xecbf84)); continue; }
     const j = c.sw >= 0 ? c.sw : sws.reduce((b, s, q) => dropTo(c, s.pos.x, s.pos.z) < dropTo(c, sws[b].pos.x, sws[b].pos.z) ? q : b, 0);
     if (c.sw >= 0) { st[j].n++; st[j].drop += L; st[j].longest = Math.max(st[j].longest, L); }
     if (sws[j] && (net.sel < 0 || net.sel === j)) route(c.pos, sws[j].pos.x, sws[j].pos.z, SW_H, L > MAX_RUN || c.sw < 0 ? bad : new THREE.Color(swColor(j)));
@@ -735,19 +744,22 @@ function updateRack() {
   });
   const g = cableLines.geometry; g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeBoundingSphere();
   const cat6 = drop + upCat;
-  Object.assign(rack, { total: cat6 + upFib, drop, upCat, upFib, cat6, boxes: Math.ceil(cat6 / BOX_M), longest, over, noPort: a.over, eq: equipment() });
+  Object.assign(rack, { atRack, total: cat6 + upFib, drop, upCat, upFib, cat6, boxes: Math.ceil(cat6 / BOX_M), longest, over, noPort: a.over, eq: equipment() });
   renderNetPanel();
 }
 const fmtM = v => `${Math.round(v).toLocaleString()} m`;
 function renderNetPanel() {
   $('#rackRoom').textContent = rack.room; $('#rackPin').classList.toggle('on', rack.pinned);
+  $('#rackMeta').textContent = direct() ? `server · ${rack.atRack || 0}/${net.ports} cameras direct` : 'core switch · server';
+  $('#rackMeta').classList.toggle('warn', direct() && !!rack.noPort);
+  $('#swMinus').disabled = !net.switches.length;
   $('#swN').textContent = net.switches.length; if (document.activeElement !== $('#swPorts')) $('#swPorts').value = net.ports;
   const warn = [];
   if (rack.over) warn.push(`<span class="warn" title="Camera runs over ${MAX_RUN} m need a PoE extender or a closer switch">${rack.over} camera run${rack.over > 1 ? 's' : ''} over ${MAX_RUN} m</span>`);
   if (rack.noPort) warn.push(`<span class="warn" title="Add a switch or choose more ports">${rack.noPort} camera${rack.noPort > 1 ? 's' : ''} without a free port</span>`);
   if (rack.upFib) warn.push(`<span class="fib" title="Uplinks over ${MAX_RUN} m need fibre (or a switch closer to the rack)">fibre uplinks ${fmtM(rack.upFib)}</span>`);
   $('#rackCable').innerHTML = liveCams().length
-    ? `Cat6 ≈ <b>${fmtM(rack.cat6)}</b> · <b>${rack.boxes}</b> box${rack.boxes === 1 ? '' : 'es'} of ${BOX_M} m<div class="rsub">cameras → switches ${fmtM(rack.drop)} · switches → rack ${fmtM(rack.upCat + rack.upFib)} · longest camera run ${fmtM(rack.longest)}</div>` + (warn.length ? `<div class="rsub">${warn.join(' · ')}</div>` : '')
+    ? `Cat6 ≈ <b>${fmtM(rack.cat6)}</b> · <b>${rack.boxes}</b> box${rack.boxes === 1 ? '' : 'es'} of ${BOX_M} m<div class="rsub">${direct() ? `cameras → rack ${fmtM(rack.drop)} (no PoE switches: straight to the server)` : `cameras → switches ${fmtM(rack.drop)} · switches → rack ${fmtM(rack.upCat + rack.upFib)}`} · longest camera run ${fmtM(rack.longest)}</div>` + (warn.length ? `<div class="rsub">${warn.join(' · ')}</div>` : '')
     : 'No cameras yet';
   const P = ICON.pin, M = ICON.move, G = ICON.eye;
   $('#swList').innerHTML = net.switches.map((s, j) => `<div class="nrow${net.sel === j ? ' sel' : ''}" data-sw="${j}" title="Click to show only the cameras on ${swName(j)}">
@@ -780,7 +792,7 @@ function applyRackJSON(r) {
   if (r && Array.isArray(r.pos)) placeRack(r.pos[0], r.pos[2], r.yaw ?? 0, r.room);
   net.ports = [8, 16, 24, 48].includes(r?.ports) ? r.ports : 24;
   while (net.switches.length) removeSwitch();
-  if (r && Array.isArray(r.switches) && r.switches.length) r.switches.forEach(s => makeSwitch({ x: s.pos[0], z: s.pos[2], yaw: s.yaw, room: s.room, pinned: s.pinned }));
+  if (r && Array.isArray(r.switches)) r.switches.forEach(s => makeSwitch({ x: s.pos[0], z: s.pos[2], yaw: s.yaw, room: s.room, pinned: s.pinned }));
   else setSwitchCount(5);
   rackDirty = true;
 }
@@ -1288,6 +1300,7 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
     ctx.save(); ctx.lineWidth = opts.lw || 1;
     const leg = (x0, z0, x1, z1) => { ctx.beginPath(); ctx.moveTo(...w2m(x0, z0, W, H)); ctx.lineTo(...w2m(x1, z0, W, H)); ctx.lineTo(...w2m(x1, z1, W, H)); ctx.stroke(); };
     for (const c of state.cams) {
+      if (c.sw === RACK) { ctx.strokeStyle = (c.cable || 0) > MAX_RUN ? 'rgba(217,120,106,0.95)' : '#ecbf84'; leg(c.pos.x, c.pos.z, rack.pos.x, rack.pos.z); continue; }
       const s = net.switches[c.sw]; if (!s || (net.sel >= 0 && net.sel !== c.sw)) continue;
       ctx.strokeStyle = (c.cable || 0) > MAX_RUN ? 'rgba(217,120,106,0.95)' : swColor(c.sw);
       leg(c.pos.x, c.pos.z, s.pos.x, s.pos.z);
@@ -1613,7 +1626,7 @@ function scheduleRows() {
 const LAYOUT_COLS = ['ID', 'Name', 'Kind', 'Mount', 'Type', 'East_m', 'North_m', 'Height_m', 'Pan_bearing_deg', 'Tilt_down_deg', 'Field_of_view_deg', 'Range_m', 'Lens_mm', 'Cable_m', 'Switch'];
 function exportLayout() {
   const rows = state.cams.map(c => [c.id, c.name, c.box ? 'box' : 'area', c.mount, c.type, c.pos.x.toFixed(3), (-c.pos.z).toFixed(3), c.pos.y.toFixed(3),
-    c.bearing().toFixed(2), c.tilt.toFixed(2), c.hfov.toFixed(1), c.range, lensMM(c.hfov).toFixed(1), Math.round(cableRun(c)), net.switches[c.sw] ? swName(c.sw) : '']);
+    c.bearing().toFixed(2), c.tilt.toFixed(2), c.hfov.toFixed(1), c.range, lensMM(c.hfov).toFixed(1), Math.round(cableRun(c)), swLabel(c)]);
   const brg = y => (((90 - y) % 360 + 360) % 360).toFixed(0);
   net.switches.forEach((s, j) => rows.push(['', swName(j), 'switch', 'wall', `${net.ports}-port PoE`, s.pos.x.toFixed(3), (-s.pos.z).toFixed(3), SW_H.toFixed(2), brg(s.yaw), '', '', '', '', Math.round(s.uplink || 0), s.room]));
   rows.push(['', 'Network rack (core switch + server)', 'rack', '', '', rack.pos.x.toFixed(3), (-rack.pos.z).toFixed(3), '', brg(rack.yaw), '', '', '', '', '', rack.room]);
@@ -1722,7 +1735,7 @@ function openReport() {
   <h1>Al Ain Stud — CCTV camera location plan</h1><div class="sub">Prepared ${esc(new Date().toLocaleString())} · ${state.cams.length} cameras · coordinates in metres (E = east, N = north from site centre; bearing measured clockwise from north)</div>
   <h2>Site plan</h2><img class="plan" src="${planURL}">
   <h2>Network</h2><p><b>Rack: ${esc(rack.room)}</b> · E ${rack.pos.x.toFixed(1)} m, N ${(-rack.pos.z).toFixed(1)} m (gold square on the plan) · core switch and server.</p>
-  <p>${net.switches.length} PoE switches (${net.ports} ports each) on walls at ${SW_H} m, coloured squares on the plan. Each camera is cabled to the switch of its colour; each switch has one uplink to the core switch (dashed).</p>
+  <p>${direct() ? `No PoE switches: every camera is cabled straight to the server in the rack (${net.ports} ports).` : `${net.switches.length} PoE switches (${net.ports} ports each) on walls at ${SW_H} m, coloured squares on the plan. Each camera is cabled to the switch of its colour; each switch has one uplink to the core switch (dashed).`}</p>
   <table><thead><tr><th>Switch</th><th>Where</th><th>E m</th><th>N m</th><th>Cameras / ports</th><th>Camera cable</th><th>Longest camera run</th><th>Uplink to rack</th></tr></thead><tbody>${net.switches.map((s, j) => `<tr><td><span style="display:inline-block;width:10px;height:10px;background:${swColor(j)};border:1px solid #161311;margin-right:5px"></span><b>${swName(j)}</b></td><td>${esc(s.room)}</td><td>${s.pos.x.toFixed(1)}</td><td>${(-s.pos.z).toFixed(1)}</td><td>${s.n} / ${net.ports}</td><td>${fmtM(s.drop)}</td><td>${fmtM(s.longest)}</td><td>${fmtM(s.uplink)} ${s.fibre ? 'fibre' : 'Cat6'}</td></tr>`).join('')}</tbody></table>
   <p>Cable: about <b>${fmtM(rack.cat6)} of Cat6</b> (${rack.boxes} boxes of ${BOX_M} m): ${fmtM(rack.drop)} from cameras to switches and ${fmtM(rack.upCat)} of switch uplinks${rack.upFib ? `, plus <b>${fmtM(rack.upFib)} of fibre</b> for uplinks over ${MAX_RUN} m` : ''}. Longest camera run ${fmtM(rack.longest)}${rack.over ? `; <b>${rack.over} runs are over ${MAX_RUN} m and need a PoE extender</b> (red on the plan)` : ` (all within ${MAX_RUN} m)`}${rack.noPort ? `; <b>${rack.noPort} cameras have no free switch port</b>` : ''}. Runs are estimated along the roof space at ${TRAY_H} m plus ${SLACK} m slack each. Estimated power: about ${rack.eq.watts} W (cameras on PoE, switches, core switch, server).</p>
   <h2>Camera schedule</h2><table><thead><tr>${head.map(h => `<th>${esc(h.replace(/_/g, ' '))}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map(h => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table>
