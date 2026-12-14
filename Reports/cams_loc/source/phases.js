@@ -37,3 +37,5 @@ export function phaseOf(cam) {
   if (p) return p;
   return cam.box ? 0 : LAST_PHASE;
 }
+// ranked area cameras live by the end of each phase (index = phase; 0 = before the rollout)
+export const PHASE_AREA = [0, ...AREA_SLICES.map(s => s[1])];

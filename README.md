@@ -29,7 +29,12 @@ only the cameras live by then show in the list, the 3D view and the coverage, wi
 - Area cameras follow the optimizer's ranking in `source/plan.js` (the first n are the best layout for n), so each phase takes the next slice
   (ranks 1–8, 9–10, 11–12, 13–14, 15–16, 17–18) and the layout is as good as it can be at every step. Boxes go in the stable's order.
 - Which camera is in which phase is in `Reports/cams_loc/source/phases.js`. The default plan is 18 area cameras + 45 boxes = 63.
-- The Network card (switches, cable) still counts every camera, not only the live ones.
+- In a phase, everything counts only the live cameras: the camera count, the list, the 3D view and map, the coverage, and the
+  Network card (switch ports, Cat6, warnings, Best layout). The **Area cameras** counter is set by the phase (pick **All** to change it).
+- A saved layout with fewer area cameras than the phases need (an older save, or the count lowered under All) gets the plan's
+  18 ranked area cameras back when a phase is picked; its boxes stay.
+- Coverage is one figure everywhere: the share of the site's ground (1 m cells, private rooms left out) the cameras see,
+  walls and roofs blocking the view.
 
 ### Camera plan and rack
 

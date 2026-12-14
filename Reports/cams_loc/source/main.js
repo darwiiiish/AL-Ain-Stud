@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { MeshBVH, acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-mesh-bvh';
 import { DEFAULT_AREA, PLAN_COVERAGE, PLAN_AREA, PLAN_BOXES } from './plan.js';
-import { PHASES, phaseOf } from './phases.js';
+import { PHASES, PHASE_AREA, phaseOf } from './phases.js';
 import { SWITCH_SPOTS } from './switch_spots.js';
 
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
@@ -276,6 +276,8 @@ const PHASE_KEY = 'hcs_alain_stud_phase_v1';
 let phaseSel = (() => { try { const raw = localStorage.getItem(PHASE_KEY), v = raw === null ? 1 : +raw; return v >= 0 && v <= PHASES.length ? v : 1; } catch (e) { return 1; } })();
 let phaseNewOnly = false;
 const inPhase = c => !phaseSel || !phaseOf(c) || phaseOf(c) <= phaseSel;
+// the cameras live in the current phase: the network (switches, ports, cable) is worked out for these only
+const liveCams = () => state.cams.filter(inPhase);
 function updateDots() {
   dotsDirty = false;
   const others = state.cams.filter(c => c !== state.selected && inPhase(c));
@@ -608,7 +610,7 @@ function placeRack(x, z, yaw, room) { rack.pos.set(x, 0, z); rack.yaw = yaw; rac
 // and the rack (unless pinned) in the room with the shortest uplinks. Cable to minimise: every camera run, plus every
 // uplink; runs over 90 m and cameras without a free port weigh extra. Greedy fill, then swap spots while it gets shorter.
 function optimizeNet() {
-  const cams = state.cams, cap = net.ports, K = net.switches.length, nC = cams.length;
+  const cams = liveCams(), cap = net.ports, K = net.switches.length, nC = cams.length;
   if (!K) { if (!rack.pinned) { const b = bestRackFor([]); placeRack(b.x, b.z, b.yaw, b.room); } return; }
   const cand = SPOTS.slice(); const slots = net.switches.map(s => s.pinned ? (cand.push({ x: s.pos.x, z: s.pos.z, yaw: s.yaw, room: s.room, pin: true }), cand.length - 1) : -1);
   const N = cand.length, D = new Float32Array(nC * N);
@@ -698,11 +700,12 @@ function buildNetModels() {
   buildCabinet(rackGroup, RACK_UNITS, 0.8);
   net.switches.forEach((s, j) => buildCabinet(s.group, [{ label: `${swName(j)} · ${net.ports}-port PoE`, kind: 'switch', u: 1 }], SW_DEPTH, swColor(j)));
 }
-function equipment() { return { watts: Math.round(state.cams.length * 7 / 0.9 + net.switches.length * 25 + 30 + 250) }; }   // cameras on PoE, PoE switches, core switch, server
+function equipment() { return { watts: Math.round(liveCams().length * 7 / 0.9 + net.switches.length * 25 + 30 + 250) }; }   // cameras on PoE, PoE switches, core switch, server
 function updateRack() {
   rackDirty = false; invalidate();
-  const sws = net.switches, a = assignCams(state.cams, sws.map(s => ({ x: s.pos.x, z: s.pos.z })), net.ports);
-  state.cams.forEach((c, i) => { c.sw = a.of[i]; c.cable = cableRun(c); });
+  const live = liveCams(), sws = net.switches, a = assignCams(live, sws.map(s => ({ x: s.pos.x, z: s.pos.z })), net.ports);
+  state.cams.forEach(c => { c.sw = -1; });
+  live.forEach((c, i) => { c.sw = a.of[i]; c.cable = cableRun(c); });
   const key = `${sws.length}|${net.ports}`;
   if (key !== rackModelKey) { rackModelKey = key; buildNetModels(); }
   rackGroup.position.copy(rack.pos); rackGroup.rotation.y = (rack.yaw + 90) * DEG;   // local +z (cabinet front) -> facing yaw
@@ -718,7 +721,7 @@ function updateRack() {
   };
   const st = sws.map(() => ({ n: 0, drop: 0, longest: 0 }));
   let drop = 0, longest = 0, over = 0;
-  for (const c of state.cams) {
+  for (const c of live) {
     const L = c.cable; drop += L; longest = Math.max(longest, L); if (L > MAX_RUN) over++;
     const j = c.sw >= 0 ? c.sw : sws.reduce((b, s, q) => dropTo(c, s.pos.x, s.pos.z) < dropTo(c, sws[b].pos.x, sws[b].pos.z) ? q : b, 0);
     if (c.sw >= 0) { st[j].n++; st[j].drop += L; st[j].longest = Math.max(st[j].longest, L); }
@@ -743,7 +746,7 @@ function renderNetPanel() {
   if (rack.over) warn.push(`<span class="warn" title="Camera runs over ${MAX_RUN} m need a PoE extender or a closer switch">${rack.over} camera run${rack.over > 1 ? 's' : ''} over ${MAX_RUN} m</span>`);
   if (rack.noPort) warn.push(`<span class="warn" title="Add a switch or choose more ports">${rack.noPort} camera${rack.noPort > 1 ? 's' : ''} without a free port</span>`);
   if (rack.upFib) warn.push(`<span class="fib" title="Uplinks over ${MAX_RUN} m need fibre (or a switch closer to the rack)">fibre uplinks ${fmtM(rack.upFib)}</span>`);
-  $('#rackCable').innerHTML = state.cams.length
+  $('#rackCable').innerHTML = liveCams().length
     ? `Cat6 ≈ <b>${fmtM(rack.cat6)}</b> · <b>${rack.boxes}</b> box${rack.boxes === 1 ? '' : 'es'} of ${BOX_M} m<div class="rsub">cameras → switches ${fmtM(rack.drop)} · switches → rack ${fmtM(rack.upCat + rack.upFib)} · longest camera run ${fmtM(rack.longest)}</div>` + (warn.length ? `<div class="rsub">${warn.join(' · ')}</div>` : '')
     : 'No cameras yet';
   const P = ICON.pin, M = ICON.move, G = ICON.eye;
@@ -897,15 +900,41 @@ function deleteCam(cam) {
 const planKeys = n => new Set(PLAN_AREA.slice(0, n).map(o => poseKey({ pos: new THREE.Vector3(...o.pos), yaw: o.yaw, tilt: o.tilt, hfov: o.hfov })));
 function areaCams() { return state.cams.filter(c => !c.box); }
 function updateAreaInfo() {
+  // in a phase the phase decides the area cameras: the counter shows how many are live, and the coverage is in the phase line
+  const inPh = phaseSel > 0;
+  for (const s of ['#areaN', '#areaMinus', '#areaPlus']) $(s).disabled = inPh;
+  $('#areaCtl').classList.toggle('locked', inPh);
+  if (inPh) {
+    $('#areaN').value = liveCams().filter(c => !c.box).length;
+    $('#areaCov').textContent = 'set by the phase · All to change';
+    return;
+  }
   const area = areaCams(), n = area.length, keys = planKeys(n);
   const planned = n <= PLAN_AREA.length && area.every(c => keys.has(poseKey(c)));
   if (document.activeElement !== $('#areaN')) $('#areaN').value = n;
-  $('#areaCov').textContent = planned ? `${PLAN_COVERAGE[n]}% of the site covered` : 'your own layout';
+  const g = groundPct(state.cams);
+  $('#areaCov').textContent = g === null ? (planned ? `${PLAN_COVERAGE[n]}% of the site covered` : 'your own layout') : `${g}% of the site ground in view${planned ? '' : ' · your own layout'}`;
+}
+// One coverage figure everywhere: the share of the site's ground (1 m cells, private rooms left out) that the cameras see,
+// walls and roofs blocking the view (assets/coverage_data.js). null until that file is loaded.
+function groundPct(cams) {
+  if (!COVER || !COVER.cells.length) return null;
+  const seen = new Set(); for (const c of cams) { const idx = coverOf(c); if (idx) for (const i of idx) seen.add(i); }
+  return Math.round(seen.size / COVER.cells.length * 100);
+}
+// Every phase needs its ranked area cameras in the layout. A layout with fewer (an older save, or the count lowered
+// under All) gets the plan's ranked cameras back, as many as the six phases use, keeping its boxes.
+function ensurePhasePlan() {
+  if (!phaseSel) return false;
+  const need = PHASE_AREA[PHASE_AREA.length - 1], have = new Set(state.cams.map(c => c.name));
+  if (PLAN_AREA.slice(0, need).every(o => have.has(o.name))) return false;
+  setAreaCount(Math.max(areaCams().length, need), true);
+  return true;
 }
 let areaTimer = 0;
 function setAreaCount(n, now = false) {
   n = clamp(Math.round(+n || 0), 0, PLAN_AREA.length);
-  $('#areaN').value = n; $('#areaCov').textContent = `${PLAN_COVERAGE[n]}% of the site covered`;
+  $('#areaN').value = n; $('#areaCov').textContent = '…';
   clearTimeout(areaTimer);
   const apply = () => {
     const boxes = state.cams.filter(c => c.box).map(c => { const j = c.toJSON(); delete j.id; return j; });
@@ -913,7 +942,7 @@ function setAreaCount(n, now = false) {
     planCams(n, boxes.length ? boxes : PLAN_BOXES).forEach(o => addCam(o, false));
     optimizeNet(); updateRack(); updateCount(); applyFilter();
     { const f = state.cams.find(inPhase); if (f) selectCam(f, false); };
-    save(); toast(`${n} area cameras + ${state.cams.filter(c => c.box).length} box cameras · ${PLAN_COVERAGE[n]}% covered · switches and rack re-placed (pinned ones stay)`);
+    save(); toast(`${n} area cameras + ${state.cams.filter(c => c.box).length} box cameras · ${groundPct(state.cams) ?? PLAN_COVERAGE[n]}% of the ground in view · switches and rack re-placed (pinned ones stay)`);
   };
   if (now) apply(); else areaTimer = setTimeout(apply, 350);   // let quick clicks on − / + settle first
 }
@@ -929,11 +958,7 @@ function updatePhaseInfo() {
   $$('#phaseView button').forEach(b => b.classList.toggle('active', (b.dataset.v === 'new') === phaseNewOnly));
   const el = $('#phaseInfo'); if (!el) return;
   const live = state.cams.filter(inPhase), nb = live.filter(c => c.box).length, na = live.length - nb;
-  let cov = '';
-  if (COVER && live.length) {
-    const seen = new Set(); for (const c of live) { const idx = coverOf(c); if (idx) for (const i of idx) seen.add(i); }
-    cov = ` · ${(seen.size / COVER.cells.length * 100).toFixed(0)}% of the site ground in view`;
-  }
+  const g = phaseSel && live.length ? groundPct(live) : null, cov = g === null ? '' : ` · ${g}% of the site ground in view`;
   const head = phaseSel ? `Phase ${phaseSel} of ${PHASES.length} · ${PHASES[phaseSel - 1].title}` : 'All six phases';
   el.innerHTML = `<b>${head}</b> · ${live.length} cameras live (${nb} boxes, ${na} area)${cov}${phaseSel ? `<small>New in this phase: ${PHASES[phaseSel - 1].note}</small>` : ''}`;
   $('#camCount').textContent = live.length;
@@ -941,8 +966,10 @@ function updatePhaseInfo() {
 function setPhase(n) {
   phaseSel = n;
   try { localStorage.setItem(PHASE_KEY, String(n)); } catch (e) { /* storage unavailable */ }
+  if (ensurePhasePlan()) toast(`The layout had too few area cameras for the phases: the plan's ${PHASE_AREA[PHASE_AREA.length - 1]} ranked area cameras are back`);
   if (state.selected && !inPhase(state.selected)) selectCam(null, false);
-  applyFilter(); dotsDirty = true; coverDirty = true; state.cams.forEach(c => c.syncVisibility()); invalidate();
+  updateCount(); rackDirty = true; dotsDirty = true; coverDirty = true; state.cams.forEach(c => c.syncVisibility()); invalidate();
+  if (!state.selected) { const f = state.cams.find(inPhase); if (f) selectCam(f, false); }
   feedList.scrollTop = 0;
 }
 function updateCount() {
@@ -1269,7 +1296,7 @@ function drawCamsOnPlan(ctx, W, H, opts = {}) {
     net.switches.forEach((s, j) => { if (net.sel >= 0 && net.sel !== j) return; ctx.strokeStyle = s.fibre ? '#3aa6d9' : '#161311'; leg(s.pos.x, s.pos.z, rack.pos.x, rack.pos.z); });
     ctx.restore();
   }
-  for (const c of state.cams) {
+  for (const c of opts.allCones ? state.cams : liveCams()) {   // the map shows the current phase; the report the whole plan
     const [x, y] = w2m(c.pos.x, c.pos.z, W, H);
     const a = -c.yaw * DEG, half = c.hfov * DEG / 2, len = Math.min(c.range, 30) / (MM.maxX - MM.minX) * W * (opts.coneScale || 1);
     const sel = state.selected === c;
@@ -1742,6 +1769,7 @@ async function boot() {
     (saved ? saved.cams : DEFAULT_CAMS).forEach(o => addCam(o, false));
     if (saved?.nextId) state.nextId = Math.max(state.nextId, saved.nextId);
     applyRackJSON(saved?.rack); updateRack();
+    ensurePhasePlan();
     { const f = state.cams.find(inPhase); if (f) selectCam(f, false); };
     if (PLAN_ONLY) bindPlanView(); else { bindViewInput(); bindPad(); bindMinimap(); }
     $$('.seg button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
