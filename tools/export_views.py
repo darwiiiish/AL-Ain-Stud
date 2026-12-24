@@ -16,7 +16,7 @@ with sync_playwright() as p:
     try: b = p.chromium.launch(channel='msedge', headless=True, args=args)       # the installed Edge
     except Exception: b = p.chromium.launch(headless=True, args=args)            # or: playwright install chromium
     pg = b.new_page(viewport={'width': 1600, 'height': 900})
-    pg.goto(f'http://127.0.0.1:{srv.server_address[1]}/?hq')
+    pg.goto(f'http://127.0.0.1:{srv.server_address[1]}/3d.html?hq')
     pg.wait_for_selector('#loader.done', state='attached', timeout=300000)
     pg.evaluate("localStorage.clear()")  # always the default plan
     pg.reload(); pg.wait_for_selector('#loader.done', state='attached', timeout=300000)

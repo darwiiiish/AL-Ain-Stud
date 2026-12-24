@@ -1,10 +1,23 @@
 # Al Ain Stud — HCS
 
-## CCTV camera planner
+## CCTV setup page (the site)
+
+`Reports/cams_loc/index.html` is the page Vercel serves: the 2D site plan with every camera, the installation phases
+(perimeter, left outdoor and corridors, right side, left stalls, right stalls) to turn on or off, camera views, the cable plan,
+the switch-port player and the shopping list in EGP. It is one self-contained file (no build step).
+
+- **Edit stalls** adds or removes one stall camera at a time, or moves one to another stall.
+- **Remove all stall cameras** (under the phases, and in Edit stalls) takes every box camera out in one click: the two stall
+  phases go off and stalls added by hand are cleared, so only the outdoor, corridor and barn cameras stay.
+- Choices are kept in the browser (`studcctv` in local storage).
+
+## 3D CCTV camera planner (older)
+
+The 3D planner below is kept at `Reports/cams_loc/3d.html` (open `/3d.html` on the site).
 
 `Reports/cams_loc/` is a static web page: walk the stable in 3D, place CCTV cameras and see what each one covers.
 
-- Open `Reports/cams_loc/index.html` in a browser, or serve that folder with any static server.
+- Open `Reports/cams_loc/3d.html` in a browser, or serve that folder with any static server.
 - Deployed on Vercel. `vercel.json` serves `Reports/cams_loc` as the site root, with no build step.
 
 ### Changing the planner
